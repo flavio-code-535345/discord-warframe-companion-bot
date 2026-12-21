@@ -39,9 +39,11 @@ You need a Fluxer account with a confirmed email address, and a community you ow
 | `PUBLIC_URL` | the address *this* bot is reached at, another one than the Discord bot's (for the admin panel and the example pictures of the screenshot channel) |
 | `PANEL_OWNER_IDS` | your user ID on Fluxer: right-click yourself → **Copy user ID**. It is another one than on Discord |
 | `MCP_AUTH_TOKEN` | a new token for this bot's MCP server |
+| `MCP_ALLOWED_HOSTS` | optional: the host name of *this* bot's address. Never the Discord bot's value: with it, this MCP server refuses every request |
 | `FLUXER_URL` | only for a Fluxer you host yourself: its address |
 
 Everything else (`WORLDSTATE_ENABLED`, the clan name and time zone, the screenshot models, …) means the same as for the Discord bot.
+What you set on the Discord bot's **Config** page lives in its own database: set it again on this bot's panel, or as variables here.
 `ENABLE_MESSAGE_CONTENT` and `ENABLE_MEMBER_LOGGING` are not needed: Fluxer has no switches for them. New members are greeted unless
 `ENABLE_WELCOME` is `false`.
 
@@ -60,8 +62,10 @@ Everything else (`WORLDSTATE_ENABLED`, the clan name and time zone, the screensh
       PUBLIC_URL: "https://<address of this bot>"
       PANEL_OWNER_IDS: "<your user ID on Fluxer>"
       MCP_AUTH_TOKEN: "<a new long random text>"
+      MCP_ALLOWED_HOSTS: "<host name of this bot's address>"
       WORLDSTATE_ENABLED: "true"
       # ... and what else your Discord bot has here (names, time zone, models), without the DISCORD_ lines
+      # and with nothing of the Discord bot's PUBLIC_URL, MCP_AUTH_TOKEN or MCP_ALLOWED_HOSTS
     volumes:
       - fluxer-data:/app/data
     ports:
