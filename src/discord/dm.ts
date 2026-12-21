@@ -58,7 +58,7 @@ export function trackerDm(groups: DmGroup[], avatar: string | null): ContainerBu
     section(`### Operator, something you asked Ordis to watch for is here`, avatar),
     ...blocks,
     DIVIDER,
-    '-# Manage your notifications with /track list and /track remove, or the "My notifications" button on the World State boards.',
+    '-# Manage your notifications with /track list and /track remove, or "My notifications" on the World State boards.',
   ]);
 }
 

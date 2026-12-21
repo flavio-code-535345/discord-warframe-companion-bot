@@ -83,7 +83,7 @@ export const HELP_TEXT = [
   '• **Right now:** "when is Baro coming?", "is it night on Cetus?", "steel path axi fissures", "today\'s sortie", "Entrati bounties", "when can I get the Torid Incarnon?"',
   '• **Your clan:** "when is our next clan event?"',
   '• **Anything else:** Ordis links the wiki pages that answer it ("how do Archon Shards work?").',
-  'Slash commands: `/item` `/price` `/drops` `/wiki` `/wf` `/track` `/event` `/lfg` `/clan`.',
+  'Commands: `/item` `/price` `/drops` `/wiki` `/wf` `/track` `/event` `/lfg` `/clan`.',
 ].join('\n');
 
 function worldEmbed(ws: WorldState, view: WorldView): EmbedBuilder {
@@ -238,7 +238,7 @@ async function exactAnswer(intent: Intent, question: string, ctx: AppContext): P
         const result = await priceCheck(intent.item, ctx.config.WARFRAME_PLATFORM);
         return { content: pick(LINES.price!), embeds: [priceEmbed(result)], found: true };
       } catch {
-        return { content: `Ordis found no tradable item called "${intent.item}" on warframe.market, Operator. Check the spelling, or try \`/price\` for autocomplete.`, embeds: [], found: false };
+        return { content: `Ordis found no tradable item called "${intent.item}" on warframe.market, Operator. Check the spelling, or try \`/price\`, which suggests names.`, embeds: [], found: false };
       }
     }
 

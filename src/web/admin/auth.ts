@@ -1,11 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Config } from '../../config.js';
 import type { Store } from '../../db.js';
+import { defaultAvatar, platform } from '../../platform.js';
 
 export const SESSION_COOKIE = 'ordis_session';
 export const STATE_COOKIE = 'ordis_oauth';
 export const SESSION_TTL_MS = 7 * 24 * 3_600_000;
-const DISCORD_API = 'https://discord.com/api/v10';
 
 /** Per-installation HMAC key for cookies, created once and kept in the database. */
 export function sessionSecret(store: Store): Buffer {
@@ -72,10 +72,11 @@ export const redirectUri = (config: Config) => `${config.PUBLIC_URL}/admin/callb
 
 export function authorizeUrl(clientId: string, config: Config, state: string): string {
   const qs = new URLSearchParams({ client_id: clientId, response_type: 'code', scope: 'identify', redirect_uri: redirectUri(config), state });
-  return `https://discord.com/oauth2/authorize?${qs}`;
+  return `${platform().authorize}?${qs}`;
 }
 
-export interface DiscordUser {
+/** Who logged in; Discord and Fluxer describe an account the same way. */
+export interface PanelUser {
   id: string;
   username: string;
   global_name: string | null;
@@ -83,8 +84,8 @@ export interface DiscordUser {
 }
 
 /** Trades the OAuth code for the user's identity. The access token is used once and never stored. */
-export async function exchangeCode(clientId: string, config: Config, code: string): Promise<DiscordUser> {
-  const tokenRes = await fetch(`${DISCORD_API}/oauth2/token`, {
+export async function exchangeCode(clientId: string, config: Config, code: string): Promise<PanelUser> {
+  const tokenRes = await fetch(`${platform().api}/oauth2/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -96,15 +97,15 @@ export async function exchangeCode(clientId: string, config: Config, code: strin
     }),
     signal: AbortSignal.timeout(15_000),
   });
-  if (!tokenRes.ok) throw new Error(`Discord rejected the login (HTTP ${tokenRes.status}).`);
+  if (!tokenRes.ok) throw new Error(`${platform().name} rejected the login (HTTP ${tokenRes.status}).`);
   const { access_token: accessToken } = (await tokenRes.json()) as { access_token: string };
-  const userRes = await fetch(`${DISCORD_API}/users/@me`, {
+  const userRes = await fetch(`${platform().api}/users/@me`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(15_000),
   });
-  if (!userRes.ok) throw new Error(`Could not read your Discord profile (HTTP ${userRes.status}).`);
-  return (await userRes.json()) as DiscordUser;
+  if (!userRes.ok) throw new Error(`Could not read your ${platform().name} profile (HTTP ${userRes.status}).`);
+  return (await userRes.json()) as PanelUser;
 }
 
 export const avatarUrl = (userId: string, avatar: string | null) =>
-  avatar ? `https://cdn.discordapp.com/avatars/${userId}/${avatar}.png?size=64` : 'https://cdn.discordapp.com/embed/avatars/0.png';
+  avatar ? `${platform().media}/avatars/${userId}/${avatar}.png?size=64` : defaultAvatar(userId);

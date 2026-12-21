@@ -8,6 +8,9 @@ nothing to pay), looks up items and what relics are worth, grades rivens from a 
 members about what they track, runs clan events, LFG squads, giveaways and levels, and serves an **MCP server** so AI
 assistants (Claude Code, Claude Desktop, …) can read Warframe data and manage the clan.
 
+He runs on [Fluxer](https://fluxer.com), the open-source chat app, as well: the same bot and the same commands, typed as
+messages, with reactions where Discord has buttons ([Ordis on Fluxer](#ordis-on-fluxer)).
+
 ## Features
 
 ### Ask Ordis
@@ -255,6 +258,8 @@ notifications), warframestat.us (item and drop data) and the wiki.
 
 ## 1. Create the Discord application
 
+For a bot on Fluxer, follow [docs/fluxer.md](docs/fluxer.md) instead.
+
 1. Go to <https://discord.com/developers/applications> → **New Application**.
 2. **Bot** tab → **Reset Token** → copy it into `DISCORD_TOKEN`.
    Only if you want welcome messages: enable **Server Members Intent** there and set `ENABLE_WELCOME=true`.
@@ -277,7 +282,8 @@ an hour for everyone twice a year. Event times themselves are still typed in UTC
 
 ## 2. Configure
 
-Copy `.env.example` to `.env` and fill it in. Required: `DISCORD_TOKEN`, `DISCORD_GUILD_ID`.
+Copy `.env.example` to `.env` and fill it in. Required: `DISCORD_TOKEN`, `DISCORD_GUILD_ID` (for Fluxer: `CHAT_PLATFORM=fluxer`,
+`FLUXER_TOKEN`, `FLUXER_GUILD_ID`).
 Set `MCP_AUTH_TOKEN` (24+ characters) to enable the MCP endpoint:
 
 ```bash
@@ -345,9 +351,26 @@ npm ci
 npm run dev
 ```
 
+## Ordis on Fluxer
+
+[Fluxer](https://fluxer.com) is an open-source chat app much like Discord. Ordis does everything there that he does here:
+it is the same image, started with `CHAT_PLATFORM=fluxer`. Fluxer has no slash commands, buttons, menus, forms or answers
+only one person sees, so there:
+
+- commands are written as messages: `/price nova prime set`, and `!price …` or `@Cephalon Ordis /price …` work too.
+  `/help` lists them all and `/help track` explains one;
+- buttons are reactions under the message, a menu is a numbered list in a private message, and a form asks its questions
+  in a private message;
+- an answer only for you stands in the channel for a few seconds, or comes as a private message;
+- a clan event's post is pinned instead of a server event.
+
+One bot serves one server. For both, run a second container with a data volume of its own. [docs/fluxer.md](docs/fluxer.md)
+has the setup, the lines for a Portainer stack, how to move the Discord server over with a backup, and what can't come
+along (people have other IDs on Fluxer).
+
 ## Admin panel
 
-`https://<PUBLIC_URL>/admin` is a web panel for clan admins. You log in with Discord, and only whitelisted Discord IDs get in.
+`https://<PUBLIC_URL>/admin` is a web panel for clan admins. You log in with Discord (on Fluxer, with your Fluxer account), and only whitelisted IDs get in.
 
 | Page | What you can do |
 | --- | --- |
@@ -368,6 +391,9 @@ npm run dev
 2. Copy the OAuth2 Client Secret.
 3. Set `DISCORD_CLIENT_SECRET`, `PUBLIC_URL`, and optionally `PANEL_OWNER_IDS` in the stack. `PANEL_OWNER_IDS` defaults to the clan owner's ID; these owners can't be removed from the panel.
 
+On Fluxer the address goes under your application's **Redirect URIs**, the secret is `FLUXER_CLIENT_SECRET`, and
+`PANEL_OWNER_IDS` has to be your user ID on Fluxer ([docs/fluxer.md](docs/fluxer.md)).
+
 **Security:**
 - **Login:** Discord OAuth asks only for the `identify` scope, and Discord's access token is used once and never stored.
 - **Sessions:** kept in the database behind an HMAC-signed cookie that is HttpOnly, Secure and SameSite=Lax, scoped to `/admin`, and valid for 7 days.
@@ -386,7 +412,7 @@ The bot's HTTP port (3000 in the container) serves:
 | `/` | The public status page: one line on the bot, a strip with the next cycle change, Baro, the Arbitration and the sortie, then four sections of tiles (open worlds; the Void, with every open fissure and filters; resets; events and trading, where Baro's stock is listed with what each item sells for, best plat per ducat first) that open and close. Countdowns tick every second and the page updates itself every minute without reloading |
 | `/status.json` | The same data as JSON |
 | `/logo.png` | The clan logo |
-| `/health` | `{"status":"ok","discord":true}` once connected to Discord (used by the Docker health check) |
+| `/health` | `{"status":"ok","discord":true}` once connected to Discord, or to Fluxer for a bot there (used by the Docker health check) |
 | `/mcp` | MCP endpoint (below), only when `MCP_AUTH_TOKEN` is set |
 
 The status page shows no member names or Discord IDs. Anyone who can reach the URL can see it, so keep it behind
@@ -423,6 +449,12 @@ Or add it to any project/user scope by hand:
 
 ```bash
 claude mcp add --transport http cephalon-ordis https://bot.example.com/mcp --header "Authorization: Bearer <token>"
+```
+
+A bot on Fluxer has an MCP server of its own, with the same tools for its community:
+
+```bash
+claude mcp add --transport http --scope user cephalon-ordis-fluxer https://fluxer-bot.example.com/mcp --header "Authorization: Bearer <its token>"
 ```
 
 ## CI/CD

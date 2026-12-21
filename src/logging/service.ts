@@ -1,5 +1,7 @@
 import { AuditLogEvent, type EmbedBuilder, Events, type Message, type PartialMessage, type VoiceState } from 'discord.js';
 import type { AppContext } from '../context.js';
+import { ICON_REASON } from '../discord/emoji.js';
+import { linkTo } from '../platform.js';
 import {
   type AuditChange,
   auditEntryEmbed,
@@ -44,6 +46,18 @@ export function skipMessage(ctx: Pick<AppContext, 'store' | 'config' | 'client'>
   return ctx.store.getSticky(m.channelId)?.deleteOthers === true;
 }
 
+/**
+ * Messages Ordis deletes or pins as part of its work on Fluxer, which nobody needs to read about (a typed staff command, the post of an
+ * event), by their channel.
+ */
+const leftOut = new Map<string, { channelId: string; at: number }>();
+const LEFT_OUT_MS = 60_000;
+
+export function leaveOutOfLog(messageId: string, channelId: string, now = Date.now()): void {
+  for (const [id, x] of leftOut) if (now - x.at > LEFT_OUT_MS) leftOut.delete(id);
+  leftOut.set(messageId, { channelId, at: now });
+}
+
 const textOf = (m: Message | PartialMessage): string => [m.content ?? '', ...m.embeds.map((e) => e.description ?? '')].filter(Boolean).join('\n');
 
 export function attachAuditLogging(ctx: AppContext): void {
@@ -57,6 +71,7 @@ export function attachAuditLogging(ctx: AppContext): void {
   client.on(
     Events.MessageDelete,
     guarded('messageDelete', async (message) => {
+      if (leftOut.has(message.id)) return;
       if (skipMessage(ctx, { guildId: message.guildId, channelId: message.channelId, authorId: message.author?.id ?? null })) return;
       await sendAudit(
         ctx,
@@ -88,7 +103,7 @@ export function attachAuditLogging(ctx: AppContext): void {
       if (skipMessage(ctx, { guildId: after.guildId, channelId: after.channelId, authorId: after.author.id })) return;
       const [a, b] = [before.content ?? '', after.content ?? ''];
       if (a === b) return;
-      await sendAudit(ctx, messageEditEmbed({ authorId: after.author.id, authorName: after.author.username, channelId: after.channelId, messageUrl: after.url, before: a, after: b }));
+      await sendAudit(ctx, messageEditEmbed({ authorId: after.author.id, authorName: after.author.username, channelId: after.channelId, messageUrl: linkTo(after), before: a, after: b }));
     }),
   );
 
@@ -99,6 +114,10 @@ export function attachAuditLogging(ctx: AppContext): void {
       const actionName = AuditLogEvent[entry.action] ?? `Action${entry.action}`;
       // Ordis's own role and nickname changes (screenshot roles, levels) are reported where they happen.
       if (entry.executorId === client.user?.id && /^Member(RoleUpdate|Update)$/.test(actionName)) return;
+      // On Fluxer the icons of his boards are emojis of the server: several dozen at the first start, which would bury everything else.
+      if (entry.executorId === client.user?.id && entry.reason === ICON_REASON) return;
+      const where = entry.extra && typeof entry.extra === 'object' && 'channel' in entry.extra ? (entry.extra.channel as { id: string }).id : null;
+      if (/^Message(Pin|Unpin)$/.test(actionName) && entry.executorId === client.user?.id && [...leftOut.values()].some((x) => x.channelId === where && Date.now() - x.at < LEFT_OUT_MS)) return;
       // Message deletions are logged with their content above; this adds who removed another member's message.
       const extra = entry.extra && typeof entry.extra === 'object' && 'count' in entry.extra && 'channel' in entry.extra ? `${String(entry.extra.count)} message(s) in <#${(entry.extra.channel as { id: string }).id}>` : null;
       const changes: AuditChange[] = entry.changes.map((c) => ({ key: c.key, old: c.old, new: c.new }));

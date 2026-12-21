@@ -5,7 +5,9 @@ import {
   EmbedBuilder,
   GuildScheduledEventEntityType,
   GuildScheduledEventPrivacyLevel,
+  type Message,
   type MessageCreateOptions,
+  MessageType,
   type SendableChannels,
 } from 'discord.js';
 import type { AppContext } from '../context.js';
@@ -14,6 +16,8 @@ import { COLORS } from '../discord/embeds.js';
 import { brandIcon } from '../discord/identity.js';
 import { notifyClanEvent } from '../discord/subscriptions.js';
 import { UserError } from '../errors.js';
+import { leaveOutOfLog } from '../logging/service.js';
+import { messageLink, onFluxer } from '../platform.js';
 import { MAX_EVENT_LENGTH_MS, discordTime } from '../time.js';
 
 /**
@@ -180,8 +184,8 @@ export async function createClanEvent(ctx: AppContext, input: CreateEventInput):
     throw err;
   }
   ctx.store.setEventMessage(event.id, channel.id, message.id);
-  const link = `https://discord.com/channels/${ctx.config.DISCORD_GUILD_ID}/${channel.id}/${message.id}`;
-  ctx.store.setDiscordEventId(event.id, await createDiscordEvent(ctx, event, link));
+  const link = messageLink(ctx.config.DISCORD_GUILD_ID, channel.id, message.id);
+  ctx.store.setDiscordEventId(event.id, onFluxer() ? await pinEventPost(event, message) : await createDiscordEvent(ctx, event, link));
   // Nobody is pinged in the channel: the members who asked for new events get a DM with a link to the post.
   await notifyClanEvent(ctx, event, link).catch((err) => console.warn(`[events] could not DM event #${event.id} to its subscribers:`, (err as Error).message));
   return ctx.store.getEvent(event.id)!;
@@ -214,7 +218,48 @@ async function createDiscordEvent(ctx: AppContext, event: ClanEvent, link: strin
   }
 }
 
+/** What `discordEventId` holds on Fluxer while the post of an event is pinned. */
+const PINNED = 'pinned';
+
+/**
+ * Fluxer has no events of its own: there the post is pinned for as long as the event is ahead or running, so it stays at hand at the top
+ * of its channel. The line that says a message was pinned is taken away again; without the permission to pin, the post just isn't.
+ */
+async function pinEventPost(event: ClanEvent, message: Message): Promise<string | null> {
+  try {
+    leaveOutOfLog(message.id, message.channelId);
+    await message.pin(`Clan event #${event.id}`);
+  } catch (err) {
+    console.warn(`[events] could not pin the post of #${event.id}:`, (err as Error).message);
+    return null;
+  }
+  try {
+    const after = await message.channel.messages.fetch({ after: message.id, limit: 10 });
+    await after.find((m) => m.type === MessageType.ChannelPinnedMessage && m.reference?.messageId === message.id)?.delete();
+  } catch (err) {
+    console.warn(`[events] could not remove the "pinned" line of #${event.id}:`, (err as Error).message);
+  }
+  return PINNED;
+}
+
+/** Fluxer: takes the pin off the posts of events that are over or cancelled (the `events` job). */
+export async function unpinOldEvents(ctx: AppContext, now = Date.now()): Promise<number> {
+  const old = ctx.store.eventsWithMark(ctx.config.DISCORD_GUILD_ID, PINNED).filter((e) => e.cancelled || isOver(e, now));
+  for (const event of old) await unpinEventPost(ctx, event);
+  return old.length;
+}
+
+async function unpinEventPost(ctx: AppContext, event: ClanEvent): Promise<void> {
+  if (event.discordEventId !== PINNED || !event.channelId || !event.messageId) return;
+  const channel = await getSendableChannel(ctx, event.channelId).catch(() => null);
+  leaveOutOfLog(event.messageId, event.channelId);
+  // A post that is gone, or a pin that somebody took off, needs nothing more.
+  await channel?.messages.unpin(event.messageId, `Clan event #${event.id} is over`).catch((err: Error) => console.warn(`[events] could not unpin #${event.id}:`, err.message));
+  ctx.store.setDiscordEventId(event.id, null);
+}
+
 async function deleteDiscordEvent(ctx: AppContext, event: ClanEvent): Promise<void> {
+  if (onFluxer()) return unpinEventPost(ctx, event);
   if (!event.discordEventId) return;
   const guild = await ctx.client.guilds.fetch(ctx.config.DISCORD_GUILD_ID).catch(() => null);
   await guild?.scheduledEvents.delete(event.discordEventId).catch(() => {});

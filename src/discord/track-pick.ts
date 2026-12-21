@@ -2,6 +2,7 @@ import { ActionRowBuilder, MessageFlags, StringSelectMenuBuilder, type StringSel
 import { loadRotations } from '../answers/circuit.js';
 import type { AppContext } from '../context.js';
 import { UserError } from '../errors.js';
+import { dmSetting } from '../platform.js';
 import { MAX_TRACKERS_PER_USER, MISSION_TYPES, type TrackerSpec, describeTracker } from '../trackers.js';
 import { ACTIVITIES } from './commands/lfg.js';
 import { subscribe } from './subscriptions.js';
@@ -90,6 +91,6 @@ export async function handlePickSelect(interaction: StringSelectMenuInteraction,
   const text =
     result === 'had'
       ? `You already have that one: ${describeTracker(spec)}.`
-      : `Tracker set: ${describeTracker(spec)}. Make sure Privacy Settings → Direct Messages from server members is on for this server.`;
+      : `Tracker set: ${describeTracker(spec)}. Make sure ${dmSetting()} is on for this server.`;
   await interaction.update({ content: text, components: [] });
 }

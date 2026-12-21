@@ -9,6 +9,7 @@ import { brandIcon } from '../discord/identity.js';
 import { platText } from '../discord/lookup-embeds.js';
 import { COLORS } from '../discord/style.js';
 import { UserError } from '../errors.js';
+import { onFluxer } from '../platform.js';
 import { discordTime } from '../time.js';
 import { withTimeout } from '../timeout.js';
 import { type BookSet, type RelicBook, findSet, loadRelicBook } from '../warframe/relics.js';
@@ -176,7 +177,7 @@ async function worldNow(waitMs?: number): Promise<WorldState | null> {
 /** A prime set by name that can be collected from relics, or an error the member can act on. */
 function setOrThrow(book: RelicBook, name: string): BookSet {
   const set = findSet(book, name);
-  if (!set) throw new UserError(`No prime set is called "${name.slice(0, 80)}". Pick one from the list that appears while you type, such as Saryn Prime.`);
+  if (!set) throw new UserError(`No prime set is called "${name.slice(0, 80)}". ${onFluxer() ? 'A part of its name is enough, such as Saryn.' : 'Pick one from the list that appears while you type, such as Saryn Prime.'}`);
   if (!inRelics(set)) throw new UserError(`${set.name} does not come from relics, so there is nothing to collect.`);
   return set;
 }

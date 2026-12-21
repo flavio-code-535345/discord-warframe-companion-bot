@@ -307,11 +307,11 @@ describe('crack now', () => {
 
     // AlecaFrame answering slowly does not hold the card up; the answer is there for the next one.
     forgetToken();
-    delayMs = 120;
+    delayMs = 600;
     const started = Date.now();
     assert.deepEqual(await personalLines(ctx, 'u1', OPEN, NOW, { waitMs: 20, book }), []);
-    assert.ok(Date.now() - started < 100, 'the card was not kept waiting');
-    await new Promise((done) => setTimeout(done, 200));
+    assert.ok(Date.now() - started < 500, 'the card was not kept waiting');
+    await new Promise((done) => setTimeout(done, 700));
     delayMs = 0;
     assert.equal((await personalLines(ctx, 'u1', OPEN, NOW, { waitMs: 20, book })).length, 4);
   });

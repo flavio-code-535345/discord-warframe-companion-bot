@@ -6,6 +6,8 @@ import {
   PermissionFlagsBits,
 } from 'discord.js';
 import type { GuildSettings } from '../db.js';
+import { isOwnEmoji } from '../discord/app-emojis.js';
+import { type Platform, emojiFile, platform } from '../platform.js';
 
 /**
  * A Xenon-style server snapshot: everything needed to rebuild the clan server's structure. IDs are the
@@ -62,6 +64,8 @@ export interface BackupChannel {
 export interface ServerBackup {
   version: typeof BACKUP_VERSION;
   createdAt: number;
+  /** The service the server is on. Backups from before there was a choice don't say, and are Discord's. */
+  platform?: Platform['id'];
   guild: {
     id: string;
     name: string;
@@ -91,6 +95,9 @@ export interface BackupSummary {
   messages: number;
   sizeBytes: number;
 }
+
+/** Whether a backup is of a server on the other service: its channels and roles can be rebuilt here, but its people have other IDs. */
+export const isForeign = (backup: Pick<ServerBackup, 'platform'>): boolean => (backup.platform ?? 'discord') !== platform().id;
 
 export const BACKED_UP_TYPES = new Set<ChannelType>([
   ChannelType.GuildCategory,
@@ -171,8 +178,9 @@ export async function createSnapshot(guild: Guild, botSettings: GuildSettings | 
 
   const emojis = [];
   for (const e of guild.emojis.cache.values()) {
-    const data = await base64(e.imageURL({ extension: e.animated ? 'gif' : 'png' }));
-    if (data && e.name) emojis.push({ name: e.name, animated: Boolean(e.animated), data });
+    if (!e.name || isOwnEmoji(e.name)) continue;
+    const data = await base64(emojiFile(e.id, Boolean(e.animated)));
+    if (data) emojis.push({ name: e.name, animated: Boolean(e.animated), data });
   }
 
   const bans = await guild.bans.fetch().catch(() => null);
@@ -181,6 +189,7 @@ export async function createSnapshot(guild: Guild, botSettings: GuildSettings | 
   return {
     version: BACKUP_VERSION,
     createdAt: Date.now(),
+    platform: platform().id,
     guild: {
       id: guild.id,
       name: guild.name,

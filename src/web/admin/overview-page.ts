@@ -7,6 +7,7 @@ import { lostSettings } from '../../discord/broken-settings.js';
 import { FEEDS, feedHealth } from '../../discord/feeds/index.js';
 import { jobs } from '../../jobs.js';
 import { honeypotAction } from '../../moderation/honeypot.js';
+import { platform } from '../../platform.js';
 import type { JobStats } from '../../scheduler.js';
 import { formatDuration } from '../../time.js';
 import { buildStatus, escapeHtml as e, worldStateLine } from '../status.js';
@@ -191,7 +192,7 @@ export function registerOverviewRoutes({ router, ctx, pc, html, guild }: Deps): 
     // What was switched off because its channel was deleted, until it gets a new one (discord/broken-settings.ts).
     const lost = lostSettings(ctx);
     const lostBox = lost.length
-      ? `<div class="flash warn"><div><b>${lost.length === 1 ? 'A feature lost its channel' : `${lost.length} features lost their channel`}.</b> The channel was deleted in Discord, so ${lost.length === 1 ? 'it is' : 'they are'} off until ${lost.length === 1 ? 'it gets' : 'they get'} a new one:<ul>${lost
+      ? `<div class="flash warn"><div><b>${lost.length === 1 ? 'A feature lost its channel' : `${lost.length} features lost their channel`}.</b> The channel was deleted in ${platform().name}, so ${lost.length === 1 ? 'it is' : 'they are'} off until ${lost.length === 1 ? 'it gets' : 'they get'} a new one:<ul>${lost
           .map((l) => `<li>${e(l.what)} <span class="muted">(${e(l.name)} deleted ${e(ago(l.at, now))})</span>: <code>${e(l.setup)}</code></li>`)
           .join('')}</ul></div></div>`
       : '';
@@ -199,7 +200,7 @@ export function registerOverviewRoutes({ router, ctx, pc, html, guild }: Deps): 
     const body = `${head('Overview', 'How Ordis and the clan server are doing right now.')}
 ${lostBox}<div class="grid stats3">${cards.join('')}</div>
 <h2>Background jobs</h2>
-<div class="card">${jobRows ? `<table class="compact ops jobs"><tr><th>Job</th><th>Every</th><th>Last run</th><th>Next</th><th>Runs</th><th>State</th></tr>${jobRows}</table>` : '<p class="muted">The jobs start once Ordis is connected to Discord.</p>'}</div>
+<div class="card">${jobRows ? `<table class="compact ops jobs"><tr><th>Job</th><th>Every</th><th>Last run</th><th>Next</th><th>Runs</th><th>State</th></tr>${jobRows}</table>` : `<p class="muted">The jobs start once Ordis is connected to ${platform().name}.</p>`}</div>
 <h2>World State boards</h2>
 <div class="card"><table class="compact ops boards"><tr><th>Board</th><th>Channel</th><th>Last round</th><th>State</th></tr>${boardRows}</table></div>
 <h2>Channels</h2>

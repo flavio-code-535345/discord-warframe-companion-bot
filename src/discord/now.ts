@@ -1,5 +1,6 @@
 import { ButtonBuilder, ButtonStyle, type ContainerBuilder } from 'discord.js';
 import type { AppContext } from '../context.js';
+import { channelLink } from '../platform.js';
 import { discordTime, toMs } from '../time.js';
 import { arbitrationView, atLeast, loadArbitrations } from '../warframe/arbitrations.js';
 import { projectCycles } from '../warframe/cycles.js';
@@ -129,7 +130,7 @@ function resetPart(ws: WorldState | null, now: number): string | null {
 }
 
 const boardLink = (guildId: string, channelId: string | null, label: string): ButtonBuilder | null =>
-  channelId ? new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(`https://discord.com/channels/${guildId}/${channelId}`).setLabel(label) : null;
+  channelId ? new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(channelLink(guildId, channelId)).setLabel(label) : null;
 
 /**
  * The card (pure). `personal` are lines only the member who asked may see (their own relics); they are left out of a shared card by

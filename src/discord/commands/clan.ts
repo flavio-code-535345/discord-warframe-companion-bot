@@ -1,5 +1,6 @@
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { UserError } from '../../errors.js';
+import { platform } from '../../platform.js';
 import type { Command } from '../command.js';
 import { COLORS, clampLines } from '../embeds.js';
 import { FEEDS } from '../feeds/index.js';
@@ -15,7 +16,7 @@ export const clan: Command = {
     .addSubcommand((s) =>
       s
         .setName('register')
-        .setDescription('Link your Warframe in-game name to your Discord account')
+        .setDescription('Link your Warframe in-game name to your account')
         .addStringOption((o) => o.setName('ign').setDescription('In-game name').setRequired(true).setMaxLength(32))
         .addIntegerOption((o) => o.setName('mastery_rank').setDescription('Mastery rank (Legendary 1 = 31)').setMinValue(0).setMaxValue(60))
         .addStringOption((o) =>
@@ -27,7 +28,7 @@ export const clan: Command = {
       s
         .setName('whois')
         .setDescription("Look up a clanmate's in-game name, or who uses an in-game name")
-        .addUserOption((o) => o.setName('user').setDescription('Discord member'))
+        .addUserOption((o) => o.setName('user').setDescription('Member'))
         .addStringOption((o) => o.setName('ign').setDescription('In-game name')),
     )
     .addSubcommand((s) => s.setName('roster').setDescription('Everyone registered in the clan roster'))
@@ -47,7 +48,7 @@ export const clan: Command = {
         .setTitle(`🐀 ${ctx.config.CLAN_NAME}`)
         .setThumbnail(brandIcon(ctx) ?? guild.iconURL())
         .addFields(
-          { name: 'Discord members', value: String(guild.memberCount), inline: true },
+          { name: `${platform().name} members`, value: String(guild.memberCount), inline: true },
           { name: 'Registered Tenno', value: String(ctx.store.listMembers(guildId).length), inline: true },
           { name: 'Upcoming events', value: String(ctx.store.upcomingEvents(guildId).length), inline: true },
           { name: 'Next event', value: next ? `${next.title} <t:${Math.floor(next.startsAt / 1000)}:R>` : '—' },

@@ -1,4 +1,5 @@
 import type { PanelSession } from '../../db.js';
+import { onFluxer, platform } from '../../platform.js';
 import { escapeHtml as e } from '../status.js';
 import { ADMIN_CSS } from '../theme.js';
 import { avatarUrl } from './auth.js';
@@ -96,7 +97,7 @@ ${page}
 export function loginPage(pc: PageContext, clanName: string): string {
   return layout(
     'Sign in',
-    `<img src="/logo.png" alt=""><h1>Ordis admin panel</h1><p class="muted">For ${e(clanName)} administrators. Sign in with your Discord account; only whitelisted admins get in.</p><p><a class="discord" href="/admin/login">Log in with Discord</a></p>`,
+    `<img src="/logo.png" alt=""><h1>Ordis admin panel</h1><p class="muted">For ${e(clanName)} administrators. Sign in with your ${platform().name} account; only whitelisted admins get in.</p><p><a class="signin" href="/admin/login">Log in with ${platform().name}</a></p>`,
     pc,
   );
 }
@@ -104,7 +105,7 @@ export function loginPage(pc: PageContext, clanName: string): string {
 export function deniedPage(pc: PageContext, userId: string): string {
   return layout(
     'Not allowed',
-    `<img src="/logo.png" alt=""><h1>Access denied</h1><p class="muted">Your Discord account (<code>${e(userId)}</code>) isn't on the admin whitelist. Ask a clan admin to add it under Admins.</p><p><a href="/">Back to the status page</a></p>`,
+    `<img src="/logo.png" alt=""><h1>Access denied</h1><p class="muted">Your ${platform().name} account (<code>${e(userId)}</code>) isn't on the admin whitelist. Ask a clan admin to add it under Admins.</p><p><a href="/">Back to the status page</a></p>`,
     pc,
   );
 }
@@ -113,7 +114,7 @@ export function deniedPage(pc: PageContext, userId: string): string {
 export function notConfiguredPage(pc: PageContext, missing: string[]): string {
   return layout(
     'Not configured',
-    `<img src="/logo.png" alt=""><h1>Admin panel is off</h1><p class="muted">The bot's environment is missing ${missing.map((m) => `<code>${e(m)}</code>`).join(' and ')}. Add ${missing.length > 1 ? 'them' : 'it'} to the bot's <code>environment:</code> block in the stack and redeploy, and add <code>PUBLIC_URL/admin/callback</code> as a redirect in the Discord Developer Portal.</p>`,
+    `<img src="/logo.png" alt=""><h1>Admin panel is off</h1><p class="muted">The bot's environment is missing ${missing.map((m) => `<code>${e(m)}</code>`).join(' and ')}. Add ${missing.length > 1 ? 'them' : 'it'} to the bot's <code>environment:</code> block in the stack and redeploy, and add <code>PUBLIC_URL/admin/callback</code> as a redirect ${onFluxer() ? 'URI of the application on Fluxer (User Settings → Applications)' : 'in the Discord Developer Portal'}.</p>`,
     pc,
   );
 }

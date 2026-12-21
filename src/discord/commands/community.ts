@@ -4,6 +4,7 @@ import { assertValidBirthday, daysUntil, formatBirthday, MONTHS } from '../../bi
 import { endGiveaway, rerollGiveaway, startGiveaway } from '../../giveaways/service.js';
 import { addSelfRole, postRolesPanel, removeSelfRole } from '../../selfroles/service.js';
 import { UserError } from '../../errors.js';
+import { messageLink } from '../../platform.js';
 import { discordTime, parseWhen } from '../../time.js';
 import type { Command } from '../command.js';
 import { COLORS, clampLines } from '../embeds.js';
@@ -21,8 +22,8 @@ export const roles: Command = {
         .setDescription('Add a role to the menu, or change its entry')
         .addRoleOption((o) => o.setName('role').setDescription('A plain role without permissions').setRequired(true))
         .addStringOption((o) => o.setName('group').setDescription('Heading it is listed under, e.g. "Platform" or "Pings"').setRequired(true).setMaxLength(40))
-        .addStringOption((o) => o.setName('label').setDescription('Button text (default: the role name)').setMaxLength(80))
-        .addStringOption((o) => o.setName('emoji').setDescription('An emoji for the button').setMaxLength(60))
+        .addStringOption((o) => o.setName('label').setDescription('What it is called in the menu (default: the role name)').setMaxLength(80))
+        .addStringOption((o) => o.setName('emoji').setDescription('Its emoji in the menu').setMaxLength(60))
         .addStringOption((o) => o.setName('description').setDescription('A few words on what it is for').setMaxLength(100)),
     )
     .addSubcommand((s) =>
@@ -98,7 +99,7 @@ export const giveaway: Command = {
     .addSubcommand((s) =>
       s
         .setName('start')
-        .setDescription('Start a giveaway with an Enter button')
+        .setDescription('Start a giveaway that members enter with one tap')
         .addStringOption((o) => o.setName('prize').setDescription('e.g. "Wisp Prime set" or "100 platinum"').setRequired(true).setMaxLength(200))
         .addStringOption((o) => o.setName('duration').setDescription('How long it runs: "1h", "2d", "1d 12h"').setRequired(true).setMaxLength(30))
         .addIntegerOption((o) => o.setName('winners').setDescription('How many winners (default 1)').setMinValue(1).setMaxValue(10))
@@ -120,7 +121,7 @@ export const giveaway: Command = {
     const sub = interaction.options.getSubcommand();
     if (sub === 'list') {
       const open = ctx.store.openGiveaways(ctx.config.DISCORD_GUILD_ID);
-      const lines = open.map((g) => `**#${g.id} ${g.prize}** · by <@${g.hostId}> · ends ${discordTime(g.endsAt)}${g.messageId ? ` · [post](https://discord.com/channels/${g.guildId}/${g.channelId}/${g.messageId})` : ''}`);
+      const lines = open.map((g) => `**#${g.id} ${g.prize}** · by <@${g.hostId}> · ends ${discordTime(g.endsAt)}${g.messageId ? ` · [post](${messageLink(g.guildId, g.channelId, g.messageId)})` : ''}`);
       await interaction.reply({ content: lines.length ? lines.join('\n') : 'No giveaways running.', flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
       return;
     }

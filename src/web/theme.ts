@@ -92,8 +92,8 @@ button.ghost{background:transparent;color:var(--text);border-color:var(--line-2)
 button.ghost:hover{background:var(--surface-2)}
 button.danger{background:var(--bad-soft);color:#fecaca;border-color:rgba(248,113,113,.4)}
 button.danger:hover{background:var(--bad);color:#2a0a0a}
-.discord{display:inline-flex;background:#5865f2;color:#fff;padding:11px 22px;border-radius:10px;font-weight:650}
-.discord:hover{background:#6975f5;text-decoration:none}
+.signin{display:inline-flex;background:#5865f2;color:#fff;padding:11px 22px;border-radius:10px;font-weight:650}
+.signin:hover{background:#6975f5;text-decoration:none}
 
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}

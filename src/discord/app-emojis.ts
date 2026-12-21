@@ -1,9 +1,12 @@
+import { type Guild, PermissionFlagsBits } from 'discord.js';
 import type { AppContext } from '../context.js';
+import { onFluxer } from '../platform.js';
 import { cycleIcon, omniaIcon, tierBadge } from '../imaging/badges.js';
 import { boltIcon, coldIcon, dayIcon, fassIcon, moodIcon, nightIcon, starIcon, vomeIcon, warmIcon } from '../imaging/icons.js';
 import type { ArbyTier } from '../warframe/arbitrations.js';
 import { apiFetch } from '../warframe/fetch.js';
-import { loadEmojis } from './emoji.js';
+import { ICON_REASON, loadEmojis } from './emoji.js';
+import { permissionLabel } from './permissions.js';
 import { TIER_COLOR } from './feeds/arbitrations.js';
 
 /** A wiki file name, or a picture Ordis draws itself (src/imaging/badges.ts) when the wiki has none. */
@@ -14,7 +17,8 @@ const badge = (tier: ArbyTier) => () => tierBadge(tier, `#${TIER_COLOR[tier].toS
 /**
  * Ordis's own emojis: application emojis (up to 2000, usable in every channel and DM, and not counted against the clan server's
  * 50 slots), from the Warframe wiki's icons or drawn by Ordis. Each one is uploaded once; one that fails (an icon the wiki doesn't have)
- * is tried again a day later, and until then src/discord/emoji.ts shows its Unicode stand-in.
+ * is tried again a day later, and until then src/discord/emoji.ts shows its Unicode stand-in. Fluxer has no application emojis: there
+ * they go to the clan's server, which has room for 500, and everyone can use them.
  */
 export const APP_EMOJIS: Record<string, EmojiSource> = {
   wf_grineer: 'IconGrineerOn(xWhite).png',
@@ -111,7 +115,7 @@ export interface EmojiLike {
   animated?: boolean | null;
 }
 
-/** The application's emoji list as the sync needs it (the real one is client.application.emojis). */
+/** The emoji list the sync fills (client.application.emojis, or the server's on Fluxer). */
 export interface AppEmojiTarget {
   list(): Promise<EmojiLike[]>;
   create(name: string, image: Buffer): Promise<EmojiLike>;
@@ -154,7 +158,7 @@ export async function syncAppEmojis(
     result.failed.push({ name, reason });
   };
   const upload = async (name: string, image: Buffer) => {
-    if (image.length > MAX_BYTES) throw new Error(`${Math.round(image.length / 1024)} KB is over Discord's 256 KB`);
+    if (image.length > MAX_BYTES) throw new Error(`${Math.round(image.length / 1024)} KB is over the limit of 256 KB`);
     result.emojis.push(await target.create(name, image));
     result.created.push(name);
   };
@@ -219,6 +223,24 @@ export async function syncAppEmojis(
   return result;
 }
 
+/** Whether an emoji of the server is one Ordis put there himself (on Fluxer): he does so again on his own, so a backup leaves it out. */
+export const isOwnEmoji = (name: string | null): boolean => onFluxer() && name !== null && Object.hasOwn(APP_EMOJIS, name);
+
+let toldNoPermission = false;
+
+/** The server's own list, for Fluxer; null while Ordis may not add emojis there. */
+function serverTarget(guild: Guild, plain: (e: EmojiLike) => EmojiLike): AppEmojiTarget | null {
+  if (!guild.members.me?.permissions.has(PermissionFlagsBits.CreateGuildExpressions)) {
+    if (!toldNoPermission) console.warn(`[emoji] Ordis may not create emojis in the server, so he writes with plain ones: give his role "${permissionLabel('CreateGuildExpressions')}" for the Warframe icons.`);
+    toldNoPermission = true;
+    return null;
+  }
+  return {
+    list: async () => [...guild.emojis.cache.values()].map(plain),
+    create: async (name, image) => plain(await guild.emojis.create({ attachment: image, name, reason: ICON_REASON })),
+  };
+}
+
 /** What the last refresh found, for the health check. */
 let lastRefresh: { at: number; known: number; created: string[]; failed: { name: string; reason: string }[] } | null = null;
 export const emojiStatus = () => lastRefresh;
@@ -229,12 +251,13 @@ export async function refreshEmojis(ctx: AppContext): Promise<void> {
   const guild = ctx.client.guilds.cache.get(ctx.config.DISCORD_GUILD_ID);
   const plain = (e: EmojiLike): EmojiLike => ({ id: e.id, name: e.name, animated: e.animated });
   const guildEmojis = guild ? [...(await guild.emojis.fetch()).values()].map(plain) : [];
-  const target: AppEmojiTarget | null = app
+  const ofApplication: AppEmojiTarget | null = app
     ? {
         list: async () => [...(await app.emojis.fetch()).values()].map(plain),
         create: async (name, image) => plain(await app.emojis.create({ attachment: image, name })),
       }
     : null;
+  const target = onFluxer() ? (guild ? serverTarget(guild, plain) : null) : ofApplication;
   const existing = target ? await target.list() : [];
   // The server's own emojis win (staff chose them). The registry is filled before anything is uploaded, so what is drawn meanwhile
   // already uses every emoji that exists.
@@ -242,7 +265,7 @@ export async function refreshEmojis(ctx: AppContext): Promise<void> {
   let sync: SyncResult = { created: [], failed: [], emojis: existing };
   if (target) {
     sync = await syncAppEmojis(target, { existing });
-    if (sync.created.length) console.log(`[emoji] uploaded ${sync.created.length} application emojis: ${sync.created.join(', ')}`);
+    if (sync.created.length) console.log(`[emoji] uploaded ${sync.created.length} emojis: ${sync.created.join(', ')}`);
     for (const f of sync.failed) console.warn(`[emoji] could not upload ${f.name}: ${f.reason}`);
   }
   const known = loadEmojis([...sync.emojis, ...guildEmojis]);

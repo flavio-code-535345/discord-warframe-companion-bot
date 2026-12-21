@@ -2,6 +2,7 @@ import { type ButtonInteraction, MessageFlags } from 'discord.js';
 import type { AppContext } from '../context.js';
 import type { ClanEvent, LfgPost } from '../db.js';
 import { UserError } from '../errors.js';
+import { control, dmSetting } from '../platform.js';
 import { MAX_TRACKERS_PER_USER, type TrackerSpec, parseSpec } from '../trackers.js';
 import { clanEventDm, sendDm, squadDm } from './dm.js';
 import { TOGGLES, isToggle, sameSpec } from './feeds/controls.js';
@@ -38,7 +39,7 @@ export function unsubscribe(ctx: Ctx, userId: string, spec: TrackerSpec): boolea
 
 /** A tap on `notify:<key>` (or the older `weekly:toggle`): switches that notification on or off for the member. Ephemeral answer. */
 export async function handleNotifyButton(interaction: ButtonInteraction, ctx: AppContext, key: string): Promise<void> {
-  if (!isToggle(key)) throw new UserError('That button is no longer supported.');
+  if (!isToggle(key)) throw new UserError(`That ${control()} is no longer supported.`);
   const toggle = TOGGLES[key];
   const userId = interaction.user.id;
   if (unsubscribe(ctx, userId, toggle.spec)) {
@@ -49,7 +50,7 @@ export async function handleNotifyButton(interaction: ButtonInteraction, ctx: Ap
     throw new UserError(`You already have ${MAX_TRACKERS_PER_USER} notifications. Remove one with **My notifications** or /track remove first.`);
   }
   await interaction.reply({
-    content: `${toggle.on} Make sure Direct Messages from server members are on for this server.`,
+    content: `${toggle.on} Make sure ${dmSetting()} is on for this server.`,
     flags: MessageFlags.Ephemeral,
   });
 }

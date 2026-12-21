@@ -16,17 +16,19 @@ import type { AppContext } from '../../context.js';
 import { MAX_PURGE, OLD_DELETE_CAP, type PurgeFilter, parseAmount, runPurge } from '../../moderation/purge.js';
 import { assertCanAct, auditReason, lockChannel, modContext, modLog, notifyUser, unlockChannel } from '../../moderation/service.js';
 import { UserError } from '../../errors.js';
+import { onFluxer } from '../../platform.js';
 import { discordTime, formatDuration, parseDuration } from '../../time.js';
 import type { Command } from '../command.js';
 import { COLORS, clampLines } from '../embeds.js';
+import { permissionLabel } from '../permissions.js';
 
 const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const;
 const MAX_TIMEOUT_MS = 28 * 24 * 3_600_000;
 const reply = (interaction: ChatInputCommandInteraction, content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral });
 
 /** Discord already hides these commands from members without the permission; this also guards against admins re-mapping them. */
-function requirePerm(interaction: ChatInputCommandInteraction, perm: bigint, label: string) {
-  if (!interaction.memberPermissions?.has(perm)) throw new UserError(`You need the ${label} permission for this.`);
+function requirePerm(interaction: ChatInputCommandInteraction, perm: keyof typeof PermissionFlagsBits) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits[perm])) throw new UserError(`You need the ${permissionLabel(perm)} permission for this.`);
 }
 
 function currentTextChannel(interaction: ChatInputCommandInteraction | ButtonInteraction): GuildTextBasedChannel {
@@ -90,7 +92,7 @@ export const purge: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.ManageMessages, 'Manage Messages');
+    requirePerm(interaction, 'ManageMessages');
     const amount = parseAmount(interaction.options.getString('amount', true));
     if (amount === null) throw new UserError(`Amount must be a number from 1 to ${MAX_PURGE}, or "all".`);
     const channel = currentTextChannel(interaction);
@@ -163,7 +165,7 @@ export const warn: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.ModerateMembers, 'Timeout Members');
+    requirePerm(interaction, 'ModerateMembers');
     const m = await modContext(interaction, ctx);
     const user = interaction.options.getUser('user', true);
     const reason = interaction.options.getString('reason', true);
@@ -188,7 +190,7 @@ export const warnings: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.ModerateMembers, 'Timeout Members');
+    requirePerm(interaction, 'ModerateMembers');
     const user = interaction.options.getUser('user', true);
     const guildId = ctx.config.DISCORD_GUILD_ID;
     if (interaction.options.getBoolean('clear')) {
@@ -217,7 +219,7 @@ export const timeout: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.ModerateMembers, 'Timeout Members');
+    requirePerm(interaction, 'ModerateMembers');
     const m = await modContext(interaction, ctx);
     const user = interaction.options.getUser('user', true);
     const reason = interaction.options.getString('reason');
@@ -251,7 +253,7 @@ export const untimeout: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.ModerateMembers, 'Timeout Members');
+    requirePerm(interaction, 'ModerateMembers');
     const m = await modContext(interaction, ctx);
     const user = interaction.options.getUser('user', true);
     const reason = interaction.options.getString('reason');
@@ -274,7 +276,7 @@ export const kick: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.KickMembers, 'Kick Members');
+    requirePerm(interaction, 'KickMembers');
     const m = await modContext(interaction, ctx);
     const user = interaction.options.getUser('user', true);
     const reason = interaction.options.getString('reason');
@@ -311,7 +313,7 @@ export const ban: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.BanMembers, 'Ban Members');
+    requirePerm(interaction, 'BanMembers');
     const m = await modContext(interaction, ctx);
     const user = interaction.options.getUser('user', true);
     const reason = interaction.options.getString('reason');
@@ -340,12 +342,12 @@ export const unban: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.BanMembers, 'Ban Members');
+    requirePerm(interaction, 'BanMembers');
     const m = await modContext(interaction, ctx);
     const id = interaction.options.getString('user', true).trim();
     const reason = interaction.options.getString('reason');
     const entry = await m.guild.bans.fetch(id).catch(() => null);
-    if (!entry) throw new UserError('That user is not banned. Pick one from the list.');
+    if (!entry) throw new UserError(`That user is not banned.${onFluxer() ? '' : ' Pick one from the list.'}`);
     await m.guild.members.unban(id, auditReason(interaction.user, reason));
     await modLog(ctx, { action: 'Unban', moderator: interaction.user, target: entry.user, reason });
     await reply(interaction, `🕊️ Unbanned ${entry.user.username}.`);
@@ -372,7 +374,7 @@ export const slowmode: Command = {
     .toJSON(),
 
   async execute(interaction, ctx) {
-    requirePerm(interaction, PermissionFlagsBits.ManageChannels, 'Manage Channels');
+    requirePerm(interaction, 'ManageChannels');
     const raw = interaction.options.getString('interval', true).trim().toLowerCase();
     const ms = raw === 'off' || raw === '0' ? 0 : parseDuration(raw);
     if (ms === null || ms > 21_600_000) throw new UserError('Interval must be "off" or a duration like 10s, 1m or 1h (max 6h).');
@@ -396,7 +398,7 @@ function lockCommand(name: 'lock' | 'unlock'): Command {
       .toJSON(),
 
     async execute(interaction, ctx) {
-      requirePerm(interaction, PermissionFlagsBits.ManageChannels, 'Manage Channels');
+      requirePerm(interaction, 'ManageChannels');
       const picked = interaction.options.getChannel('channel');
       const channel = (picked ? await interaction.guild!.channels.fetch(picked.id) : currentTextChannel(interaction)) as GuildTextBasedChannel;
       const reason = interaction.options.getString('reason');

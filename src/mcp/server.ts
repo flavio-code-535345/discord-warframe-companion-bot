@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { PLATFORMS } from '../discord/commands/clan.js';
 import { FEEDS } from '../discord/feeds/index.js';
+import { control, linkTo, messageLink, platform } from '../platform.js';
 import { UserError, cancelClanEvent, createClanEvent, postAnnouncement, repeatText, setClanEventRepeat } from '../services/clan.js';
 import { parseEnd, parseWhen } from '../time.js';
 import { searchDrops } from '../warframe/drops.js';
@@ -36,8 +37,8 @@ export function createMcpServer(ctx: AppContext): McpServer {
     { name: 'cephalon-ordis', title: config.BOT_NAME, version: '1.0.0' },
     {
       instructions:
-        `${config.BOT_NAME}, the companion bot for the Warframe clan "${config.CLAN_NAME}" and its Discord server. ` +
-        'Use the get_* tools for live Warframe data and clan info. Tools that post to Discord ' +
+        `${config.BOT_NAME}, the companion bot for the Warframe clan "${config.CLAN_NAME}" and its ${platform().name} server. ` +
+        'Use the get_* tools for live Warframe data and clan info. Tools that post in the server ' +
         '(send_announcement, create_event) are visible to the whole clan: confirm wording with the user first. ' +
         'Call list_channels_and_roles to find channel and role IDs. Server admin tools (create/edit channels and roles) ' +
         'change the real server: show the user the plan and get approval before using them.',
@@ -206,7 +207,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
     'get_clan_overview',
     {
       title: 'Clan overview',
-      description: 'Clan name, Discord server stats, configured bot channels and the next scheduled events.',
+      description: 'Clan name, server stats, configured bot channels and the next scheduled events.',
       annotations: READ_ONLY,
     },
     tool(async () => {
@@ -215,7 +216,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
       return {
         clan: config.CLAN_NAME,
         bot: config.BOT_NAME,
-        discordServer: { id: guild.id, name: guild.name, memberCount: guild.memberCount },
+        server: { service: platform().name, id: guild.id, name: guild.name, memberCount: guild.memberCount },
         registeredMembers: store.listMembers(guildId).length,
         channels: {
           announcements: settings.announcementsChannelId,
@@ -231,7 +232,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
     'list_clan_members',
     {
       title: 'Clan roster',
-      description: 'Members who linked their Warframe in-game name with the bot, with Discord username, mastery rank and platform.',
+      description: `Members who linked their Warframe in-game name with the bot, with ${platform().name} username, mastery rank and platform.`,
       annotations: READ_ONLY,
     },
     tool(async () =>
@@ -240,8 +241,8 @@ export function createMcpServer(ctx: AppContext): McpServer {
           const user = await client.users.fetch(m.userId).catch(() => null);
           return {
             ign: m.ign,
-            discordUserId: m.userId,
-            discordUsername: user?.username ?? null,
+            userId: m.userId,
+            username: user?.username ?? null,
             displayName: user?.globalName ?? user?.username ?? null,
             masteryRank: m.masteryRank,
             platform: m.platform,
@@ -255,8 +256,8 @@ export function createMcpServer(ctx: AppContext): McpServer {
   server.registerTool(
     'list_channels_and_roles',
     {
-      title: 'Discord channels and roles',
-      description: 'Text channels (with whether the bot can post there) and roles in the clan Discord server.',
+      title: 'Channels and roles',
+      description: 'Text channels (with whether the bot can post there) and roles in the clan server.',
       annotations: READ_ONLY,
     },
     tool(async () => {
@@ -297,7 +298,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
           endsAt: e.endsAt ? new Date(e.endsAt).toISOString() : null,
           repeats: repeatText(e.repeatDays) || null,
           rsvps: { going: r.going, maybe: r.maybe, declined: r.declined },
-          link: e.channelId && e.messageId ? `https://discord.com/channels/${guildId}/${e.channelId}/${e.messageId}` : null,
+          link: e.channelId && e.messageId ? messageLink(guildId, e.channelId, e.messageId) : null,
         };
       }),
     ),
@@ -308,7 +309,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
     {
       title: 'Create clan event',
       description:
-        'Schedules a clan event and posts it with RSVP buttons. Attendees get a reminder 15 minutes before it starts. Posts publicly in Discord. With `repeat` it is posted again (fresh RSVP buttons, same time of day in the clan time zone) each time a round is over, until set_event_repeat or cancel_event stops it.',
+        `Schedules a clan event and posts it with RSVP ${control()}s. Attendees get a reminder 15 minutes before it starts. Posts publicly in the server. With \`repeat\` it is posted again (fresh RSVPs, same time of day in the clan time zone) each time a round is over, until set_event_repeat or cancel_event stops it.`,
       inputSchema: {
         title: z.string().min(1).max(200),
         starts_at: z.string().describe('ISO-8601 time with zone (e.g. "2026-11-02T20:00:00Z") or relative like "2h", "1d 4h"'),
@@ -331,7 +332,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
         startsAt: new Date(event.startsAt).toISOString(),
         endsAt: event.endsAt ? new Date(event.endsAt).toISOString() : null,
         repeats: repeatText(event.repeatDays) || null,
-        link: `https://discord.com/channels/${guildId}/${event.channelId}/${event.messageId}`,
+        link: messageLink(guildId, event.channelId!, event.messageId!),
       };
     }),
   );
@@ -341,7 +342,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
     {
       title: 'Cancel clan event',
       description:
-        'Marks a clan event as cancelled and updates its Discord post. For a repeating event this cancels one round only (the next one is still posted when its time has passed); stop_series also ends the repetition.',
+        'Marks a clan event as cancelled and updates its post. For a repeating event this cancels one round only (the next one is still posted when its time has passed); stop_series also ends the repetition.',
       inputSchema: { event_id: z.number().int().positive(), stop_series: z.boolean().optional().describe('Also stop a repeating event from being posted again') },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -371,7 +372,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
     {
       title: 'Send clan announcement',
       description:
-        'Posts an announcement embed in the clan Discord. @everyone/@here in the text will not ping; use ping_role_id to notify a role.',
+        'Posts an announcement embed in the clan server. @everyone/@here in the text will not ping; use ping_role_id to notify a role.',
       inputSchema: {
         message: z.string().min(1).max(4000).describe('Markdown body'),
         title: z.string().max(256).optional(),
@@ -382,7 +383,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
     },
     tool(async ({ message, title, channel_id, ping_role_id }) => {
       const sent = await postAnnouncement(ctx, { message, title, channelId: channel_id, pingRoleId: ping_role_id });
-      return { messageId: sent.id, channelId: sent.channelId, link: sent.url };
+      return { messageId: sent.id, channelId: sent.channelId, link: linkTo(sent) };
     }),
   );
 
@@ -390,21 +391,21 @@ export function createMcpServer(ctx: AppContext): McpServer {
     'register_member',
     {
       title: 'Register clan member',
-      description: "Links a Discord member to their Warframe in-game name in the clan roster (adds or updates).",
+      description: 'Links a member of the server to their Warframe in-game name in the clan roster (adds or updates).',
       inputSchema: {
-        discord_user_id: snowflake,
+        user_id: snowflake,
         ign: z.string().min(1).max(32),
         mastery_rank: z.number().int().min(0).max(60).optional(),
         platform: z.enum(PLATFORMS).optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    tool(async ({ discord_user_id, ign, mastery_rank, platform }) => {
+    tool(async ({ user_id, ign, mastery_rank, platform: plays }) => {
       const guild = await client.guilds.fetch(guildId);
-      const member = await guild.members.fetch(discord_user_id).catch(() => null);
-      if (!member) throw new UserError(`User ${discord_user_id} is not in the clan Discord server.`);
+      const member = await guild.members.fetch(user_id).catch(() => null);
+      if (!member) throw new UserError(`User ${user_id} is not in the clan server.`);
       try {
-        return store.upsertMember({ guildId, userId: discord_user_id, ign, masteryRank: mastery_rank ?? null, platform: platform ?? null });
+        return store.upsertMember({ guildId, userId: user_id, ign, masteryRank: mastery_rank ?? null, platform: plays ?? null });
       } catch (err) {
         throw new UserError((err as Error).message);
       }
@@ -415,11 +416,11 @@ export function createMcpServer(ctx: AppContext): McpServer {
     'remove_member',
     {
       title: 'Remove clan member',
-      description: 'Removes a member from the clan roster (does not kick them from Discord).',
-      inputSchema: { discord_user_id: snowflake },
+      description: 'Removes a member from the clan roster (does not kick them from the server).',
+      inputSchema: { user_id: snowflake },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    tool(async ({ discord_user_id }) => ({ removed: store.removeMember(guildId, discord_user_id) })),
+    tool(async ({ user_id }) => ({ removed: store.removeMember(guildId, user_id) })),
   );
 
   registerAdminTools(server, ctx);

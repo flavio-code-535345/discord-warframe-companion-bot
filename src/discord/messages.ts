@@ -1,5 +1,6 @@
 import { EmbedBuilder, type GuildTextBasedChannel, type Message } from 'discord.js';
 import { UserError } from '../errors.js';
+import { platform } from '../platform.js';
 
 /**
  * Editing Ordis's own messages (a rules post, a role guide, a channel description he wrote). Used by the `edit_message` MCP tool
@@ -12,20 +13,20 @@ export const MAX_MESSAGE_CHARS = 2000;
 /** The part of a text channel these functions use. */
 export type MessageChannel = Pick<GuildTextBasedChannel, 'messages'>;
 
-/** The bot's own messages in a channel, newest first. */
+/** The bot's own messages in a channel, newest first (without the notices of the service, such as "pinned a message": they have no text to edit). */
 export async function ownMessages(channel: MessageChannel, botId: string, limit = 50): Promise<Message[]> {
   const batch = await channel.messages.fetch({ limit });
-  return [...batch.values()].filter((m) => m.author.id === botId);
+  return [...batch.values()].filter((m) => m.author.id === botId && !m.system);
 }
 
 /** Replaces the text of one of the bot's own messages (its embeds and attachments stay). Returns the edited message. */
 export async function editOwnMessage(channel: MessageChannel, messageId: string, content: string, botId: string): Promise<Message> {
   const text = content.replace(/\r\n/g, '\n').trim();
   if (!text) throw new UserError('The message cannot be empty.');
-  if (text.length > MAX_MESSAGE_CHARS) throw new UserError(`The message is ${text.length} characters; Discord allows ${MAX_MESSAGE_CHARS}.`);
+  if (text.length > MAX_MESSAGE_CHARS) throw new UserError(`The message is ${text.length} characters; the limit is ${MAX_MESSAGE_CHARS}.`);
   const message = await channel.messages.fetch(messageId).catch(() => null);
   if (!message) throw new UserError('That message no longer exists in that channel.');
-  if (message.author.id !== botId) throw new UserError('Ordis can only edit messages he wrote himself. Edit this one in Discord, or repost it with the post_message tool.');
+  if (message.author.id !== botId) throw new UserError(`Ordis can only edit messages he wrote himself. Edit this one in ${platform().name}, or repost it with the post_message tool.`);
   return message.edit({ content: text, allowedMentions: { parse: [] } });
 }
 
@@ -54,7 +55,7 @@ const MAX_EMBED_CHARS = 6000;
 export function cardEmbed(card: EmbedCard, brand: { color: number; icon?: string | undefined }): EmbedBuilder {
   const fields = card.fields ?? [];
   const total = card.title.length + (card.description?.length ?? 0) + (card.footer?.length ?? 0) + fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
-  if (total > MAX_EMBED_CHARS) throw new UserError(`The embed has ${total} characters; Discord allows ${MAX_EMBED_CHARS} in one embed.`);
+  if (total > MAX_EMBED_CHARS) throw new UserError(`The embed has ${total} characters; the limit is ${MAX_EMBED_CHARS} in one embed.`);
   const embed = new EmbedBuilder().setColor(brand.color).setTitle(card.title);
   if (card.description) embed.setDescription(card.description.replace(/\r\n/g, '\n'));
   if (fields.length) embed.addFields(fields.map((f) => ({ name: f.name, value: f.value.replace(/\r\n/g, '\n'), inline: f.inline ?? false })));
@@ -65,7 +66,7 @@ export function cardEmbed(card: EmbedCard, brand: { color: number; icon?: string
 
 /** Turns one of the bot's own messages into an embed (optionally with a line of text above it). Returns the edited message. */
 export async function editOwnMessageCard(channel: MessageChannel, messageId: string, embed: EmbedBuilder, botId: string, content = ''): Promise<Message> {
-  if (content.length > MAX_MESSAGE_CHARS) throw new UserError(`The message is ${content.length} characters; Discord allows ${MAX_MESSAGE_CHARS}.`);
+  if (content.length > MAX_MESSAGE_CHARS) throw new UserError(`The message is ${content.length} characters; the limit is ${MAX_MESSAGE_CHARS}.`);
   const message = await channel.messages.fetch(messageId).catch(() => null);
   if (!message) throw new UserError('That message no longer exists in that channel.');
   if (message.author.id !== botId) throw new UserError('Ordis can only edit messages he wrote himself.');

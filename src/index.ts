@@ -12,7 +12,10 @@ import { screenshotQueue } from './queue.js';
 import { syncIdentity } from './discord/identity.js';
 import type { AppContext } from './context.js';
 import { Store } from './db.js';
-import { attachHandlers, createClient } from './discord/bot.js';
+import { COMMANDS, attachHandlers, createClient } from './discord/bot.js';
+import { discoverFluxer, fluxerPlatform } from './fluxer/discovery.js';
+import { connectFluxer, fluxerClientOptions } from './fluxer/index.js';
+import { claimData, usePlatform } from './platform.js';
 import { attachAuditLogging } from './logging/service.js';
 import { registerJobs } from './jobs.js';
 import { startHttpServer } from './http.js';
@@ -20,6 +23,16 @@ import { getItemIndex } from './warframe/market.js';
 
 const config = loadConfig();
 const store = new Store(join(config.DATA_DIR, 'bot.db'));
+/** Ends the start with one line that says what to change. */
+const giveUp = (why: string): never => {
+  console.error(`[app] cannot start: ${why}`);
+  process.exit(1);
+};
+const wrongFolder = claimData(store, config.CHAT_PLATFORM);
+if (wrongFolder) giveUp(wrongFolder);
+// Ordis serves Discord or Fluxer (src/fluxer/): links, pictures and the client's addresses follow from the instance's own list.
+const fluxerEndpoints = config.CHAT_PLATFORM === 'fluxer' ? await discoverFluxer(config.FLUXER_URL, store).catch((err: Error) => giveUp(err.message)) : null;
+if (fluxerEndpoints) usePlatform(fluxerPlatform(fluxerEndpoints));
 // Values saved on the panel's Config page win over the environment (src/runtime-config.ts); apply them before anything reads the config.
 initRuntimeConfig(config, store);
 const applyApiConfig = () =>
@@ -39,7 +52,7 @@ const applyQueueConfig = () => {
   screenshotQueue.configure({ concurrency: config.QUEUE_SCREENSHOTS_CONCURRENCY, maxWaiting: config.QUEUE_MAX_WAITING });
 };
 applyQueueConfig();
-const client = createClient(config);
+const client = createClient(config, fluxerEndpoints ? fluxerClientOptions(fluxerEndpoints) : {});
 const applyWorldState = () =>
   configureWorldState({
     url: config.WORLDSTATE_URL,
@@ -61,13 +74,14 @@ onSettingChange((key) => {
   if (key === 'BOT_NAME' && client.isReady()) void syncIdentity(ctx).catch((err) => console.warn('[identity] could not update the bot name:', err));
 });
 
-attachHandlers(ctx);
+const fluxer = fluxerEndpoints ? connectFluxer(ctx, COMMANDS) : undefined;
+attachHandlers(ctx, fluxer);
 attachAuditLogging(ctx);
 // The wiki index lives in its own file: it is big, rebuildable, and must not bloat the main database or backups.
 const wikiIndex = config.WIKI_INDEX ? new WikiIndex(join(config.DATA_DIR, 'wiki.db')) : null;
 setWikiIndex(wikiIndex);
-// Every recurring task is a job of one scheduler (src/jobs.ts), started once Discord is ready.
-const jobs = registerJobs(ctx, { rivenCrawler: new RivenCrawler(ctx), wikiCrawler: wikiIndex ? new WikiCrawler(wikiIndex) : null });
+// Every recurring task is a job of one scheduler (src/jobs.ts), started once the bot is connected.
+const jobs = registerJobs(ctx, { rivenCrawler: new RivenCrawler(ctx), wikiCrawler: wikiIndex ? new WikiCrawler(wikiIndex) : null, ...(fluxer ? { fluxer } : {}) });
 client.once('clientReady', () => {
   jobs.start();
   void reportStart(ctx);
@@ -80,7 +94,8 @@ getItemIndex().catch((err) => console.warn('[market] could not preload item inde
 try {
   await client.login(config.DISCORD_TOKEN);
 } catch (err) {
-  console.error('[discord] login failed — check DISCORD_TOKEN (and the Server Members intent if ENABLE_WELCOME=true):', err);
+  if (fluxer) console.error('[fluxer] login failed — check FLUXER_TOKEN (the bot token, "<application ID>.<secret>"):', err);
+  else console.error('[discord] login failed — check DISCORD_TOKEN (and the Server Members intent if ENABLE_WELCOME=true):', err);
   process.exit(1);
 }
 

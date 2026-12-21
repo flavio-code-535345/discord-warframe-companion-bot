@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { afterEach, describe, it, mock } from 'node:test';
+import { Store } from '../../src/db.js';
+import { discoverFluxer } from '../../src/fluxer/discovery.js';
+import { INVITE_PERMISSIONS } from '../../src/fluxer/invite.js';
+import { claimData } from '../../src/platform.js';
+import { type Ordis, answerTo, settled, startOrdis, textOf, written } from './ordis.js';
+import { FluxerServer, until } from './server.js';
+
+/** Coming up, staying connected and coming back. */
+describe('connecting to Fluxer', () => {
+  let server: FluxerServer;
+  let ordis: Ordis | undefined;
+  afterEach(async () => {
+    mock.restoreAll();
+    await ordis?.stop();
+    ordis = undefined;
+    await server.close();
+  });
+
+  it('wears his name and the clan logo in the server, and sets them once', async () => {
+    server = await FluxerServer.start();
+    ordis = await startOrdis(server);
+    const me = () => server.members.get(server.bot.id)!;
+    assert.equal(me().nick, 'Cephalon Ordis');
+    assert.ok(me().avatar);
+    // Once when he logs in, once as an update.
+    const presence = { status: 'online', afk: false, custom_status: { text: 'Type /help' } };
+    assert.deepEqual(server.presences, [presence, presence]);
+    await ordis.stop();
+    const n = server.requests.length;
+    ordis = await startOrdis(server, { after: ordis });
+    await ordis.fluxer.idle();
+    assert.deepEqual(server.requests.slice(n).filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.path}`), []);
+    assert.deepEqual(server.refusals, []);
+  });
+
+  it('says how to invite him, and settles in as soon as somebody does', async () => {
+    server = await FluxerServer.start({ invited: false });
+    const said = mock.method(console, 'error', () => {});
+    ordis = await startOrdis(server, { outside: true });
+    await until(() => said.mock.callCount(), 'the invitation');
+    const link = new URL(/https?:\S+/.exec(String(said.mock.calls[0]!.arguments[0]))![0]);
+    assert.equal(`${link.origin}${link.pathname}`, `${server.url}/api/v1/oauth2/authorize`);
+    assert.deepEqual(Object.fromEntries(link.searchParams), { client_id: server.bot.id, scope: 'bot', permissions: INVITE_PERMISSIONS.reduce((all, p) => all | p, 0n).toString(), guild_id: server.guildId });
+    mock.restoreAll();
+
+    const general = server.addChannel('general');
+    server.invite();
+    await settled(server, ordis.client);
+    assert.equal(server.members.get(server.bot.id)!.nick, 'Cephalon Ordis');
+    const answer = await answerTo(server, server.owner, () => server.say(server.owner, general, '/help'));
+    assert.match(textOf(answer), /Cephalon Ordis/);
+  });
+
+  it('answers what was said while the connection was down', async () => {
+    server = await FluxerServer.start();
+    const general = server.addChannel('general');
+    ordis = await startOrdis(server);
+    const { client } = ordis;
+    const resumed = new Promise((resolve) => client.once('shardResume', resolve));
+    server.drop();
+    const answer = await answerTo(server, general, () => server.say(server.owner, general, '/rank'));
+    assert.equal(answer.message_reference?.message_id, server.of(general)[0]!.id);
+    await resumed;
+  });
+
+  it('starts a new session when the old one is gone, and learns what changed meanwhile', async () => {
+    server = await FluxerServer.start();
+    const general = server.addChannel('general');
+    const tom = server.addMember('tom');
+    ordis = await startOrdis(server);
+    const { client } = ordis;
+    const guild = client.guilds.cache.get(server.guildId)!;
+    assert.ok(guild.members.cache.has(tom.id));
+    server.drop(true);
+    // None of this reaches him: the session it would have been sent to is over.
+    server.leave(tom);
+    const mia = server.addMember('mia');
+    const extra = server.addChannel('new-room');
+    // Between two logins discord.js lets five seconds pass.
+    await until(() => guild.members.cache.has(mia.id) && !guild.members.cache.has(tom.id), 'the new member list', 15_000);
+    assert.equal(client.guilds.cache.get(server.guildId), guild);
+    assert.ok(client.channels.cache.has(extra.id));
+    await answerTo(server, general, () => server.say(mia, general, '/rank'));
+    assert.deepEqual(server.refusals, []);
+  });
+
+  it('refuses a wrong token at once', async () => {
+    server = await FluxerServer.start();
+    await assert.rejects(startOrdis(server, { env: { FLUXER_TOKEN: `${server.bot.id}.wrong` } }), /401|Unauthorized|token/i);
+  });
+
+  it('comes up with the addresses it knows while the page that lists them is down', async () => {
+    server = await FluxerServer.start();
+    const store = new Store(':memory:');
+    const warned = mock.method(console, 'warn', () => {});
+    const there = await discoverFluxer(server.url, store);
+    const down = (async () => new Response('down', { status: 503 })) as typeof fetch;
+    assert.deepEqual(await discoverFluxer(server.url, store, down), there);
+    assert.match(String(warned.mock.calls[0]!.arguments[0]), /did not answer \(HTTP 503\)/);
+    // Another instance has never been read: there is nothing to go on with.
+    await assert.rejects(discoverFluxer('https://chat.example', store, down), /Could not read the Fluxer instance at https:\/\/chat\.example: HTTP 503/);
+    const odd = (async () => new Response(JSON.stringify({ endpoints: { ...there, gateway: 'https://not-a-gateway' } }))) as typeof fetch;
+    await assert.rejects(discoverFluxer('https://chat.example', store, odd), /no usable "gateway"/);
+  });
+
+  it('never mixes the data of a Discord server into a Fluxer one', async () => {
+    server = await FluxerServer.start();
+    const fresh = new Store(':memory:');
+    assert.equal(claimData(fresh, 'fluxer'), null);
+    assert.equal(claimData(fresh, 'fluxer'), null);
+    assert.match(claimData(fresh, 'discord')!, /Fluxer/);
+    // A database from before Ordis knew Fluxer belongs to Discord.
+    const old = new Store(':memory:');
+    old.setMeta('lifecycle_state', 'stopped');
+    assert.match(claimData(old, 'fluxer')!, /Discord/);
+    assert.equal(claimData(old, 'discord'), null);
+  });
+
+  it('tells the staff about a channel that was deleted while he was away', async () => {
+    server = await FluxerServer.start();
+    const log = server.addChannel('log');
+    ordis = await startOrdis(server, { prepare: (store, config) => store.updateSettings(config.DISCORD_GUILD_ID, { modLogChannelId: log.id, newsChannelId: '1584629822196289547' }) });
+    const report = await until(() => written(server, log)[0], 'the report');
+    assert.match(textOf(report), /news/i);
+    assert.equal(ordis.ctx.store.getSettings(server.guildId).newsChannelId, null);
+  });
+});

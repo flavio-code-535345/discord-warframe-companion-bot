@@ -12,10 +12,12 @@ const httpUrl = z
   .refine((v) => /^https?:\/\//i.test(v), 'must start with http:// or https://');
 
 export const EnvSchema = z.object({
-  DISCORD_TOKEN: z.string({ error: 'is required (bot token from the Discord Developer Portal)' }),
-  DISCORD_GUILD_ID: z
-    .string({ error: 'is required (ID of the clan Discord server)' })
-    .regex(/^\d+$/, 'must be the numeric ID of the clan Discord server'),
+  /** The chat service Ordis serves: Discord, or Fluxer (src/fluxer/). One running bot serves one of them. */
+  CHAT_PLATFORM: z.enum(['discord', 'fluxer']).default('discord'),
+  /** Where the Fluxer instance is found; its `/.well-known/fluxer` page names its API, gateway and picture addresses. */
+  FLUXER_URL: httpUrl.default('https://fluxer.app').transform((v) => v.replace(/\/+$/, '')),
+  DISCORD_TOKEN: z.string({ error: 'is required (the bot token)' }),
+  DISCORD_GUILD_ID: z.string({ error: 'is required (the ID of the clan server)' }).regex(/^\d+$/, 'must be the numeric ID of the clan server'),
   CLAN_NAME: z.string().default('The Rats Den 69'),
   BOT_NAME: z.string().min(2).max(32).default('Cephalon Ordis'),
   /** The clan's time zone (a name such as Europe/Berlin): a repeating event keeps its time of day there when the clocks change. */
@@ -56,7 +58,7 @@ export const EnvSchema = z.object({
   /** Watchtower's HTTP API inside the stack, so an admin can trigger an update from the MCP without opening Portainer. */
   WATCHTOWER_URL: httpUrl.optional(),
   WATCHTOWER_TOKEN: z.string().min(8).optional(),
-  // Web admin panel (/admin): Discord login, whitelisted admins only. Off until both are set.
+  // Web admin panel (/admin): login with the chat service's account, whitelisted admins only. Off until both are set.
   DISCORD_CLIENT_SECRET: z.string().min(1).optional(),
   PUBLIC_URL: httpUrl.optional().transform((v) => v?.replace(/\/+$/, '')),
   /** Always-admins who can't be removed from the panel; others are added in the panel itself. */
@@ -90,12 +92,38 @@ export const EnvSchema = z.object({
 
 export type Config = z.infer<typeof EnvSchema>;
 
+/**
+ * What a bot on Fluxer is given under its own names, so one `.env` (or one stack) can hold the values of both bots. Inside the code
+ * they are the same settings: the token, the server and the login secret of the service this bot serves.
+ */
+const FLUXER_NAMES = { DISCORD_TOKEN: 'FLUXER_TOKEN', DISCORD_GUILD_ID: 'FLUXER_GUILD_ID', DISCORD_CLIENT_SECRET: 'FLUXER_CLIENT_SECRET' } as const;
+
+/** The variable a setting is read from. */
+export const envName = (key: string, service: Config['CHAT_PLATFORM']): string => (service === 'fluxer' ? ((FLUXER_NAMES as Record<string, string>)[key] ?? key) : key);
+
+/** The environment as a bot on Fluxer reads it. */
+function forFluxer(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const own = Object.fromEntries(Object.entries(FLUXER_NAMES).map(([key, name]) => [key, env[name]]));
+  return {
+    ...env,
+    // Never Discord's values: a token sent to the wrong service, or a server ID that doesn't exist there, would only fail later.
+    ...own,
+    // Fluxer has no privileged intents: a bot reads messages and member changes without asking for them.
+    ENABLE_MESSAGE_CONTENT: 'true',
+    ENABLE_MEMBER_LOGGING: 'true',
+    ENABLE_WELCOME: env.ENABLE_WELCOME ?? 'true',
+    // The built-in owner is a Discord account; on Fluxer the owner's own ID has to be given.
+    PANEL_OWNER_IDS: env.PANEL_OWNER_IDS ?? '-',
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // Treat empty strings (common in .env templates and compose files) as unset.
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v !== ''));
-  const parsed = EnvSchema.safeParse(cleaned);
+  const service = cleaned.CHAT_PLATFORM === 'fluxer' ? 'fluxer' : 'discord';
+  const parsed = EnvSchema.safeParse(service === 'fluxer' ? forFluxer(cleaned) : cleaned);
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
+    const issues = parsed.error.issues.map((i) => `  - ${envName(i.path.join('.'), service)}: ${i.message}`).join('\n');
     throw new Error(`Invalid configuration:\n${issues}`);
   }
   return parsed.data;

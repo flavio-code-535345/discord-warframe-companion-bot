@@ -152,7 +152,7 @@ describe('the on/off buttons', () => {
       const { interaction, replies } = tap('u1');
       await handleNotifyButton(interaction, ctx, key);
       assert.deepEqual(specs('u1'), [{ kind: key }]);
-      assert.match(replies[0]!.content, /^Done: .* Make sure Direct Messages from server members are on/);
+      assert.match(replies[0]!.content, /^Done: .* Make sure Privacy Settings → Direct Messages from server members is on/);
       await handleNotifyButton(interaction, ctx, key);
       assert.deepEqual(specs('u1'), []);
       assert.match(replies[1]!.content, /^No more /);

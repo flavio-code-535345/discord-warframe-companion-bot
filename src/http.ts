@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
 import type { AppContext } from './context.js';
 import { LOGO_PATH, SS_EXAMPLE_PATH, SS_RANK_EXAMPLE_PATH } from './discord/identity.js';
+import { platform } from './platform.js';
 import { createMcpServer } from './mcp/server.js';
 import { adminRouter } from './web/admin/routes.js';
 import { type StatusData, buildStatus, renderStatusPage } from './web/status.js';
@@ -87,17 +88,17 @@ export function startHttpServer(ctx: AppContext): Server {
     res.status(discordReady ? 200 : 503).json({ status: discordReady ? 'ok' : 'starting', discord: discordReady });
   });
 
-  // Admin panel: Discord login, whitelisted admins only (off until DISCORD_CLIENT_SECRET and PUBLIC_URL are set).
+  // Admin panel: login with the chat account, whitelisted admins only (off until the client secret and PUBLIC_URL are set).
   app.use('/admin', adminRouter(ctx));
 
   // Public status page. Page and JSON show aggregate clan data only (no member names or IDs). Its Warframe icons are the clan's
-  // custom emojis, loaded from Discord's CDN.
+  // custom emojis, loaded from the chat service.
   app.get('/', async (_req, res, next) => {
     try {
       const nonce = randomBytes(16).toString('base64');
       res
         .set({
-          'Content-Security-Policy': `default-src 'none'; img-src 'self' https://cdn.discordapp.com; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+          'Content-Security-Policy': `default-src 'none'; img-src 'self' ${new URL(platform().media).origin}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
           'Cache-Control': 'no-store',
         })
         .type('html')

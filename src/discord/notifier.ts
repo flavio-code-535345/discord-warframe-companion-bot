@@ -1,5 +1,6 @@
 import type { AppContext } from '../context.js';
-import { getSendableChannel, refreshEventMessage } from '../services/clan.js';
+import { onFluxer } from '../platform.js';
+import { getSendableChannel, refreshEventMessage, unpinOldEvents } from '../services/clan.js';
 import { discordTime } from '../time.js';
 import { collectTrackables, describeTracker, matchTracker, parseSpec } from '../trackers.js';
 import { type ArbitrationSlot, arbitrationView, loadArbitrations } from '../warframe/arbitrations.js';
@@ -95,6 +96,7 @@ export async function eventsJob(ctx: AppContext): Promise<void> {
   await sendEventReminders(ctx);
   await finishEvents(ctx);
   await repeatEvents(ctx);
+  if (onFluxer()) await unpinOldEvents(ctx);
 }
 
 /** Events with an end time that has passed: mark them, and re-render their post as ended (the RSVP buttons go away). */

@@ -1,5 +1,7 @@
+import { platform } from '../platform.js';
+
 // warframe.market sits behind Cloudflare, which answers Node's default User-Agent with a 403 challenge page.
-const USER_AGENT = 'cephalon-ordis/1.0 (Discord bot for the Warframe clan The Rats Den 69)';
+const userAgent = () => `cephalon-ordis/1.0 (${platform().name} bot for the Warframe clan The Rats Den 69)`;
 
 /**
  * The one place every third-party Warframe API call goes through (warframestat.us, warframe.market, the wiki, and the
@@ -275,7 +277,7 @@ export class ApiClient {
       this.stats.requests++;
       let res: Response;
       try {
-        res = await this.deps.fetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        res = await this.deps.fetch(url, { headers: { 'User-Agent': userAgent(), ...headers }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
         this.deps.warn(`[api] GET ${shortUrl(u)} failed: ${why}${attempt < this.limits.maxRetries ? ' (retrying)' : ''}`);

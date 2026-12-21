@@ -1,6 +1,7 @@
 import type { z } from 'zod';
-import { type Config, EnvSchema } from './config.js';
+import { type Config, EnvSchema, envName } from './config.js';
 import type { Store } from './db.js';
+import { platform } from './platform.js';
 
 /**
  * Settings that used to need an environment variable and a redeploy, now editable in the admin panel (Config page).
@@ -23,6 +24,10 @@ export interface SettingDef {
   options?: readonly string[];
   /** Read when the bot starts (Discord intents, the wiki index, rate limiters): a change is saved now and applies after a restart. */
   restart?: boolean;
+  /** About something only Discord has (its privileged intents). A bot on Fluxer always has what the setting is for (config.ts). */
+  discordOnly?: boolean;
+  /** What the setting needs on Discord only: added to `help` there. */
+  onDiscord?: string;
 }
 
 export const SETTINGS: SettingDef[] = [
@@ -43,7 +48,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'API_STABLE_CACHE_HOURS', group: 'API limits and cache', kind: 'int', label: 'Item, drop and wiki cache (hours)', help: 'How long item stats, drop tables and live wiki answers are reused. 1 to 720.' },
 
   { key: 'CLAN_NAME', group: 'Identity', kind: 'text', label: 'Clan name', help: 'Used in answers and as the name the screenshot roles check against.' },
-  { key: 'BOT_NAME', group: 'Identity', kind: 'text', label: 'Bot name', help: "The bot's Discord username and the name it uses for itself." },
+  { key: 'BOT_NAME', group: 'Identity', kind: 'text', label: 'Bot name', help: 'What the bot is called in the server and calls itself.' },
   { key: 'CLAN_TIMEZONE', group: 'Identity', kind: 'text', label: 'Clan time zone', help: 'A repeating event keeps its time of day in this zone when the clocks change, e.g. Europe/Berlin. UTC has no clock changes.' },
 
   { key: 'LOCAL_AI_URL', group: 'Local AI (Ollama)', kind: 'text', label: 'Ollama URL', help: 'OpenAI-compatible endpoint, e.g. http://192.168.178.45:11434/v1. Empty = no local model.' },
@@ -64,22 +69,30 @@ export const SETTINGS: SettingDef[] = [
   { key: 'RIVEN_HIGH_PRICE', group: 'Riven analyzer', kind: 'int', label: 'High-value price line (platinum)', help: 'Rivens listed at or above this count as high value when grading (50 to 100000).' },
 
 
-  { key: 'ENABLE_MESSAGE_CONTENT', group: 'Needs a restart', kind: 'bool', restart: true, label: 'Read message content', help: 'Lets Ordis read the chat channel, screenshots and sticky/audit text. Also needs the Message Content intent in the Developer Portal.' },
-  { key: 'ENABLE_MEMBER_LOGGING', group: 'Needs a restart', kind: 'bool', restart: true, label: 'Log member joins and leaves', help: 'Needs the Server Members intent in the Developer Portal.' },
-  { key: 'ENABLE_WELCOME', group: 'Needs a restart', kind: 'bool', restart: true, label: 'Welcome messages', help: 'Needs the Server Members intent in the Developer Portal.' },
+  { key: 'ENABLE_MESSAGE_CONTENT', group: 'Needs a restart', kind: 'bool', restart: true, discordOnly: true, label: 'Read message content', help: 'Lets Ordis read the chat channel, screenshots and sticky/audit text. Also needs the Message Content intent in the Developer Portal.' },
+  { key: 'ENABLE_MEMBER_LOGGING', group: 'Needs a restart', kind: 'bool', restart: true, discordOnly: true, label: 'Log member joins and leaves', help: 'Needs the Server Members intent in the Developer Portal.' },
+  { key: 'ENABLE_WELCOME', group: 'Needs a restart', kind: 'bool', restart: true, label: 'Welcome messages', help: 'Greets new members in the welcome channel.', onDiscord: 'Needs the Server Members intent in the Developer Portal.' },
   { key: 'WIKI_INDEX', group: 'Needs a restart', kind: 'bool', restart: true, label: 'Local wiki copy', help: 'Keep a searchable copy of the Warframe wiki.' },
 ];
+
+/** The settings the bot has on the service it serves, explained for it. */
+export function settingsHere(): SettingDef[] {
+  if (platform().id !== 'discord') return SETTINGS.filter((s) => !s.discordOnly);
+  return SETTINGS.map((s) => (s.onDiscord ? { ...s, help: `${s.help} ${s.onDiscord}` } : s));
+}
 
 /** Environment variables that stay environment-only, and why (shown on the Config page). */
 export const ENV_ONLY: { names: string[]; why: string }[] = [
   { names: ['DISCORD_TOKEN', 'FREE_AI_KEY', 'LOCAL_AI_KEY', 'MCP_AUTH_TOKEN', 'WATCHTOWER_TOKEN', 'DISCORD_CLIENT_SECRET'], why: 'Secrets: never stored in the database or shown in the panel.' },
-  { names: ['DISCORD_GUILD_ID', 'DATA_DIR', 'HTTP_HOST', 'HTTP_PORT'], why: 'Needed before the bot (and its database) can start.' },
+  { names: ['CHAT_PLATFORM', 'FLUXER_URL', 'DISCORD_GUILD_ID', 'DATA_DIR', 'HTTP_HOST', 'HTTP_PORT'], why: 'Needed before the bot (and its database) can start.' },
   { names: ['PUBLIC_URL', 'PANEL_OWNER_IDS'], why: 'The panel login depends on them; a wrong value here could lock you out.' },
   { names: ['MCP_ALLOWED_HOSTS', 'WATCHTOWER_URL'], why: 'Security and infrastructure switches: deliberately not changeable from a web page.' },
 ];
 
-const byKey = new Map(SETTINGS.map((s) => [s.key, s]));
-export const settingDef = (key: string): SettingDef | undefined => byKey.get(key as SettingDef['key']);
+/** The same with the names they have for the bot on this service. */
+export const envOnly = (): { names: string[]; why: string }[] => ENV_ONLY.map((o) => ({ ...o, names: o.names.map((n) => envName(n, platform().id)) }));
+
+export const settingDef = (key: string): SettingDef | undefined => settingsHere().find((s) => s.key === key);
 
 const META = (key: string) => `cfg_${key}`;
 const schemaOf = (key: string): z.ZodType => (EnvSchema.shape as Record<string, z.ZodType>)[key]!;
@@ -136,8 +149,8 @@ function put(config: Config, key: string, value: unknown): void {
  */
 export function initRuntimeConfig(config: Config, store: Pick<Store, 'getMeta'>): void {
   base ??= { ...config };
-  for (const def of SETTINGS) put(config, def.key, effective(def.key, store));
-  booted = Object.fromEntries(SETTINGS.filter((d) => d.restart).map((d) => [d.key, show((config as Record<string, unknown>)[d.key])]));
+  for (const def of settingsHere()) put(config, def.key, effective(def.key, store));
+  booted = Object.fromEntries(settingsHere().filter((d) => d.restart).map((d) => [d.key, show((config as Record<string, unknown>)[d.key])]));
 }
 
 export interface SettingState {
@@ -153,7 +166,7 @@ export interface SettingState {
 
 export function settingStates(config: Config, store: Pick<Store, 'getMeta'>, env: NodeJS.ProcessEnv = process.env): SettingState[] {
   base ??= { ...config };
-  return SETTINGS.map((def) => {
+  return settingsHere().map((def) => {
     const panel = stored(store, def.key) !== undefined;
     const value = show(effective(def.key, store));
     return {
@@ -198,7 +211,7 @@ export function resetSetting(config: Config, store: Pick<Store, 'getMeta' | 'set
 export function adoptEnvironment(config: Config, store: Pick<Store, 'getMeta' | 'setMeta'>, env: NodeJS.ProcessEnv = process.env): string[] {
   base ??= { ...config };
   const adopted: string[] = [];
-  for (const def of SETTINGS) {
+  for (const def of settingsHere()) {
     if (!env[def.key] || stored(store, def.key) !== undefined) continue;
     store.setMeta(META(def.key), `v:${show(base[def.key])}`);
     adopted.push(def.key);

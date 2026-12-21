@@ -17,4 +17,4 @@ export function tool<A>(fn: (args: A) => Promise<unknown>): (args: A) => Promise
 }
 
 export const READ_ONLY = { readOnlyHint: true, openWorldHint: true } as const;
-export const snowflake = z.string().regex(/^\d{15,22}$/, 'Discord IDs are 15-22 digit numbers');
+export const snowflake = z.string().regex(/^\d{15,22}$/, 'IDs are 15-22 digit numbers');

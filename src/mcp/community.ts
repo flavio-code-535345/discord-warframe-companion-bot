@@ -7,6 +7,7 @@ import { sendWeekly } from '../discord/weekly.js';
 import { weekStart } from '../time.js';
 import { getWorldState, worldStateEnabled } from '../warframe/worldstate.js';
 import { UserError } from '../errors.js';
+import { control } from '../platform.js';
 import { READ_ONLY, snowflake, tool } from './util.js';
 
 /** The self-assign role menu and the inactivity report, the same operations as /roles and /inactive. */
@@ -46,7 +47,7 @@ export function registerCommunityTools(server: McpServer, ctx: AppContext): void
     'post_roles_panel',
     {
       title: 'Post the role menu',
-      description: 'Posts the self-assign role menu (a button per role) in a channel; a menu posted before is deleted, so there is only ever one.',
+      description: `Posts the self-assign role menu (a ${control()} per role) in a channel; a menu posted before is deleted, so there is only ever one.`,
       inputSchema: { channel_id: snowflake },
       annotations: WRITE,
     },
@@ -58,7 +59,7 @@ export function registerCommunityTools(server: McpServer, ctx: AppContext): void
     {
       title: 'Send the weekly DM now',
       description:
-        "DMs this week's reset summary right away to everyone with a /track weekly subscription (the \"Weeklies by DM\" button). The Monday DM still goes out by itself; the weeklies channel shows the live Weeklies board instead. Reaches members: confirm with the user first.",
+        "DMs this week's reset summary right away to everyone with a /track weekly subscription (\"Weeklies by DM\"). The Monday DM still goes out by itself; the weeklies channel shows the live Weeklies board instead. Reaches members: confirm with the user first.",
       inputSchema: {},
       annotations: WRITE,
     },

@@ -13,6 +13,7 @@ import { VOICE_XP_MS, awardVoiceXp } from './leveling/service.js';
 import { SWEEP_INTERVAL_MS, sweepVoice } from './lfg/voice.js';
 import { RIVEN_FIRST_MS, type RivenCrawler } from './rivens/crawler.js';
 import { RIVEN_WATCH_MS, checkRivenWatches } from './rivens/watch.js';
+import type { FluxerBot } from './fluxer/index.js';
 import { Scheduler } from './scheduler.js';
 import { BARO_PRICE_MS, priceBaroStock } from './warframe/baro.js';
 import { WIKI_CHECK_MS, WIKI_FIRST_MS, type WikiCrawler } from './wiki/crawler.js';
@@ -26,7 +27,7 @@ export const jobs = new Scheduler();
  * Registers the jobs once; `jobs.start()` (at ClientReady) plans them and `jobs.stop()` (at shutdown) clears them. Each job is its own
  * failure: a broken birthday post never holds up the world state, and the error shows in the job's stats.
  */
-export function registerJobs(ctx: AppContext, parts: { rivenCrawler: RivenCrawler; wikiCrawler: WikiCrawler | null }): Scheduler {
+export function registerJobs(ctx: AppContext, parts: { rivenCrawler: RivenCrawler; wikiCrawler: WikiCrawler | null; fluxer?: Pick<FluxerBot, 'tidy'> }): Scheduler {
   jobs
     // Reminders don't depend on the world state, so they still go out when its source is down.
     .every('events', MIN, () => eventsJob(ctx))
@@ -73,6 +74,9 @@ export function registerJobs(ctx: AppContext, parts: { rivenCrawler: RivenCrawle
       },
       { firstMs: RIVEN_FIRST_MS },
     );
+  // On Fluxer: messages that were only for a moment, and the controls of old private answers (src/fluxer/).
+  const { fluxer } = parts;
+  if (fluxer) jobs.every('fluxer-tidy', 5 * MIN, () => fluxer.tidy(), { firstMs: 10_000 });
   const wiki = parts.wikiCrawler;
   if (wiki) jobs.every('wiki-index', WIKI_CHECK_MS, () => wiki.maybeRefresh(), { firstMs: WIKI_FIRST_MS });
   return jobs;

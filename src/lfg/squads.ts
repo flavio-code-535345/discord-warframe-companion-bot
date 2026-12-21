@@ -1,6 +1,7 @@
 import type { SendableChannels } from 'discord.js';
 import type { AppContext } from '../context.js';
 import type { LfgPost } from '../db.js';
+import { messageLink } from '../platform.js';
 import { notifySquad } from '../discord/subscriptions.js';
 import { UserError, getSendableChannel, renderLfg } from '../services/clan.js';
 import { createSquadVoice, deleteSquadVoice, squadVoiceCategory } from './voice.js';
@@ -64,7 +65,7 @@ export async function createSquad(ctx: AppContext, input: SquadInput): Promise<C
   try {
     const message = await channel.send({ ...renderLfg(ctx, stored), allowedMentions: { parse: [] } });
     ctx.store.setLfgMessage(post.id, message.id);
-    url = `https://discord.com/channels/${guildId}/${channel.id}/${message.id}`;
+    url = messageLink(guildId, channel.id, message.id);
   } catch (err) {
     ctx.store.closeLfg(post.id);
     if (voiceId) await deleteSquadVoice(ctx, stored);

@@ -2,6 +2,7 @@ import { ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashComm
 import type { Config } from '../../config.js';
 import type { GuildSettings } from '../../db.js';
 import { disableHoneypot, honeypotAction, setupHoneypot } from '../../moderation/honeypot.js';
+import { onFluxer } from '../../platform.js';
 import { disableRivenChannel, setupRivenChannel } from '../../rivens/channel.js';
 import { UserError, assertChannelFree } from '../../services/clan.js';
 import { disableSsRoles, resetSsClaims, setupSsRoles } from '../../ssroles/service.js';
@@ -30,7 +31,7 @@ export function settingsEmbed(s: GuildSettings, flags: Flags): EmbedBuilder {
       { name: 'Announcements & events', value: ch(s.announcementsChannelId) },
       {
         name: 'Welcome messages',
-        value: `${ch(s.welcomeChannelId)}${flags.ENABLE_WELCOME ? '' : ' · ⚠️ disabled (set ENABLE_WELCOME=true and enable the Server Members intent)'}`,
+        value: `${ch(s.welcomeChannelId)}${flags.ENABLE_WELCOME ? '' : ` · ⚠️ disabled (set ENABLE_WELCOME=true${onFluxer() ? '' : ' and enable the Server Members intent'})`}`,
       },
       { name: 'Moderation log', value: ch(s.modLogChannelId) },
       { name: 'Audit log', value: s.auditLogChannelId ? ch(s.auditLogChannelId) : s.modLogChannelId ? `${ch(s.modLogChannelId)} (same as the moderation log)` : '*off*' },

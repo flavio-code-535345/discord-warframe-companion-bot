@@ -162,7 +162,7 @@ export async function reportDeletedRole(ctx: AppContext, role: { id: string; nam
   const effects: string[] = [];
   if (ctx.store.deleteSelfRole(guildId, role.id)) {
     await refreshRolesPanel(ctx).catch((err) => console.warn('[settings] could not update the roles panel:', (err as Error).message));
-    effects.push('It was in the self-assign menu: its button is gone from the roles panel (`/roles add` puts a role back).');
+    effects.push('It was in the self-assign menu: it is gone from the roles panel (`/roles add` puts a role back).');
   }
   if (levelTier(role.name) !== null) effects.push('Leveling handed it out: members who reach that level get no role until one with the same name exists again.');
   if (masteryOfRoleName(role.name) !== null) effects.push('The screenshot roles handed it out: a profile card with that mastery rank gets no role until one with the same name exists again.');

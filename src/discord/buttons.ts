@@ -3,6 +3,7 @@ import type { AppContext } from '../context.js';
 import type { RsvpStatus } from '../db.js';
 import { squadFullNotice } from '../lfg/squads.js';
 import { closeSquad, setSquadVoiceAccess } from '../lfg/voice.js';
+import { control } from '../platform.js';
 import { UserError, renderEvent, renderLfg } from '../services/clan.js';
 import { handleBackupButton } from './commands/backup.js';
 import { handleFeedButton } from './feeds/handlers.js';
@@ -95,5 +96,5 @@ export async function handleButton(interaction: ButtonInteraction, ctx: AppConte
     return;
   }
 
-  await interaction.reply({ content: 'That button is no longer supported.', flags: MessageFlags.Ephemeral });
+  await interaction.reply({ content: `That ${control()} is no longer supported.`, flags: MessageFlags.Ephemeral });
 }

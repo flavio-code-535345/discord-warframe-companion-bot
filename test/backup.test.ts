@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ChannelType, type Guild, OverwriteType } from 'discord.js';
+import { ChannelType, type Guild, OverwriteType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { planRestore, restoreBackup } from '../src/backup/restore.js';
 import { BACKUP_VERSION, type ServerBackup, parseBackup, summarize } from '../src/backup/snapshot.js';
 import { Store } from '../src/db.js';
+import { SETTING_USES } from '../src/discord/broken-settings.js';
+import { DISCORD, usePlatform } from '../src/platform.js';
 
 const OLD_GUILD = '100000000000000000';
 
@@ -89,7 +91,7 @@ test('parseBackup rejects foreign files and summarize counts the right things', 
 });
 
 /** A minimal in-memory stand-in for the parts of discord.js Guild that restore uses. */
-function fakeGuild(opts: { roles: string[]; channels: { id: string; type: ChannelType; name: string }[] }) {
+function fakeGuild(opts: { roles: string[]; channels: { id: string; type: ChannelType; name: string }[]; permissions?: bigint }) {
   let seq = 0;
   const calls: { op: string; args: Record<string, unknown> }[] = [];
   const roles = new Map<string, Record<string, unknown>>(opts.roles.map((id) => [id, { id, editable: true, edit: async () => {} }]));
@@ -122,7 +124,12 @@ function fakeGuild(opts: { roles: string[]; channels: { id: string; type: Channe
       create: async (a: Record<string, unknown>) => {
         const id = `new-ch-${++seq}`;
         calls.push({ op: 'channel.create', args: { id, ...a } });
-        const ch = { id, ...a, createWebhook: async () => ({ send: async (m: unknown) => calls.push({ op: 'webhook.send', args: { m } }), delete: async () => {} }) };
+        const ch: Record<string, unknown> = {
+          id,
+          ...a,
+          createWebhook: async () => ({ send: async (m: unknown) => calls.push({ op: 'webhook.send', args: { m } }), delete: async () => {} }),
+          edit: async (e: Record<string, unknown>) => calls.push({ op: 'channel.edit', args: { id, ...Object.assign(ch, e) } }),
+        };
         channels.set(id, ch);
         return ch;
       },
@@ -131,7 +138,7 @@ function fakeGuild(opts: { roles: string[]; channels: { id: string; type: Channe
     emojis: { cache: new Map(), fetch: async () => new Map(), create: async (a: Record<string, unknown>) => calls.push({ op: 'emoji.create', args: a }) },
     bans: { fetch: async () => new Map() },
     members: {
-      fetchMe: async () => ({ roles: { highest: { position: 50 } } }),
+      fetchMe: async () => ({ id: 'me', guild, roles: { highest: { position: 50 } }, permissions: new PermissionsBitField(opts.permissions ?? PermissionFlagsBits.Administrator) }),
       fetch: async () => null,
       ban: async (id: string) => calls.push({ op: 'ban', args: { id } }),
     },
@@ -171,4 +178,62 @@ test('restoreBackup recreates missing roles and channels with mapped parents, ov
   assert.equal(store.getSettings('g-new').welcomeChannelId, result.channelMap.get('c-general'));
   // Existing channels are left alone in "missing" mode.
   assert.equal(calls.filter((c) => c.op === 'channel.edit').length, 0);
+});
+test('restoreBackup points every channel setting at the channel it is now, and topics and messages at the new channels', async () => {
+  const { guild, calls } = fakeGuild({ roles: ['g-new'], channels: [] });
+  const store = new Store(':memory:');
+  const backup = sampleBackup();
+  const [den, general, news] = ['200000000000000001', '200000000000000002', '200000000000000003'];
+  const ids: Record<string, string> = { 'c-den': den, 'c-general': general, 'c-news': news };
+  for (const c of backup.channels) Object.assign(c, { id: ids[c.id]!, parentId: c.parentId ? ids[c.parentId]! : null });
+  // The first channel's topic names one that is made after it.
+  Object.assign(backup.channels[1]!, { topic: `News is in <#${news}>, not in <#999>`, messages: [{ author: 'Rat', avatar: null, content: `see <#${news}> <@&${OLD_GUILD}>`, attachments: [], createdAt: 1 }] });
+  const keys = SETTING_USES.map((u) => u.key);
+  Object.assign(backup.botSettings!, Object.fromEntries(keys.map((k) => [k, general])));
+
+  const result = await restoreBackup(guild, backup, { mode: 'missing', bans: false, messages: true }, store);
+  assert.deepEqual(result.errors, []);
+  const now = result.channelMap.get(general)!;
+  const settings = store.getSettings('g-new');
+  assert.deepEqual(keys.filter((k) => settings[k] !== now), [], 'every setting that holds a channel follows it');
+  const topics = calls.filter((c) => c.op === 'channel.edit').map((c) => [c.args.id, c.args.topic]);
+  assert.deepEqual(topics, [[now, `News is in <#${result.channelMap.get(news)}>, not in <#999>`]]);
+  assert.equal((calls.find((c) => c.op === 'webhook.send')!.args.m as { content: string }).content, `see <#${result.channelMap.get(news)}> <@&g-new>`);
+});
+
+test('restoreBackup without administrator rights makes roles without what Ordis may not give, and says so', async () => {
+  const { guild, calls } = fakeGuild({ roles: ['g-new'], channels: [], permissions: PermissionFlagsBits.ManageRoles | PermissionFlagsBits.ManageChannels | PermissionFlagsBits.ViewChannel });
+  const backup = sampleBackup();
+  backup.roles[1]!.permissions = String(PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages);
+  const result = await restoreBackup(guild, backup, { mode: 'missing', bans: false, messages: false }, new Store(':memory:'));
+  const roles = calls.filter((c) => c.op === 'role.create').map((c) => [c.args.name, c.args.permissions]);
+  assert.deepEqual(roles, [['Verified', PermissionFlagsBits.ViewChannel], ['Leadership', 0n]]);
+  assert.deepEqual(result.errors, ["role Verified: made without Send Messages, which Ordis doesn't have himself", "role Leadership: made without Administrator, which Ordis doesn't have himself"]);
+});
+
+test('a backup of a Discord server moves to Fluxer without its bans and member permissions, and keeps the channel types', async () => {
+  usePlatform({ ...DISCORD, id: 'fluxer', name: 'Fluxer' });
+  try {
+    const { guild, calls } = fakeGuild({ roles: ['g-new'], channels: [], permissions: PermissionFlagsBits.ViewChannel });
+    const backup = sampleBackup();
+    backup.channels[1]!.overwrites.push({ id: 'u-rat', type: 1, allow: '1024', deny: '0' });
+    // Slash commands are Discord's: nothing Ordis would have to have on Fluxer.
+    backup.roles[1]!.permissions = String(PermissionFlagsBits.ViewChannel | PermissionFlagsBits.UseApplicationCommands);
+    backup.roles.splice(2, 1);
+    const current = { guildId: 'g', roleIds: new Set<string>(), channelIds: new Set<string>(), emojiNames: new Set<string>(), banIds: new Set<string>() };
+    assert.equal(planRestore(current, backup, { mode: 'missing', bans: true, messages: true }).bansAdd, 0);
+
+    const result = await restoreBackup(guild, backup, { mode: 'missing', bans: true, messages: false }, new Store(':memory:'));
+    assert.deepEqual(result.errors, []);
+    assert.equal(calls.filter((c) => c.op === 'ban').length, 0);
+    const made = Object.fromEntries(calls.filter((c) => c.op === 'channel.create').map((c) => [c.args.name, c.args]));
+    assert.equal(made.news!.type, ChannelType.GuildAnnouncement);
+    assert.ok(!(made.general!.permissionOverwrites as { type: OverwriteType }[]).some((o) => o.type === OverwriteType.Member));
+    // The other way round it is the same: a backup taken on Fluxer says so.
+    usePlatform(DISCORD);
+    assert.equal(planRestore(current, { ...backup, platform: 'fluxer' }, { mode: 'missing', bans: true, messages: true }).bansAdd, 0);
+    assert.equal(planRestore(current, backup, { mode: 'missing', bans: true, messages: true }).bansAdd, 1);
+  } finally {
+    usePlatform(DISCORD);
+  }
 });

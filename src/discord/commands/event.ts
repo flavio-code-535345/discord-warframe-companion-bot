@@ -1,9 +1,11 @@
 import { ChannelType, type ChatInputCommandInteraction, EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
+import { messageLink } from '../../platform.js';
 import { REPEAT_DAYS, UserError, cancelClanEvent, createClanEvent, repeatText, setClanEventRepeat } from '../../services/clan.js';
 import { discordTime, parseEnd, parseWhen } from '../../time.js';
 import type { Command } from '../command.js';
 import { COLORS, clampLines } from '../embeds.js';
+import { permissionLabel } from '../permissions.js';
 
 const REPEAT_CHOICES = REPEAT_DAYS.map((days) => ({ name: repeatText(days).replace(/^e/, 'E'), value: days as number }));
 
@@ -11,7 +13,7 @@ const REPEAT_CHOICES = REPEAT_DAYS.map((days) => ({ name: repeatText(days).repla
 function assertMayManage(interaction: ChatInputCommandInteraction, ctx: AppContext, id: number, what: string): void {
   const existing = ctx.store.getEvent(id);
   const canManage = interaction.memberPermissions?.has(PermissionFlagsBits.ManageEvents) ?? false;
-  if (existing && existing.createdBy !== interaction.user.id && !canManage) throw new UserError(`Only the event creator or members with Manage Events can ${what}.`);
+  if (existing && existing.createdBy !== interaction.user.id && !canManage) throw new UserError(`Only the event creator or members with ${permissionLabel('ManageEvents')} can ${what}.`);
 }
 
 export const event: Command = {
@@ -33,7 +35,7 @@ export const event: Command = {
         .addIntegerOption((o) =>
           o
             .setName('repeat')
-            .setDescription('Post it again with fresh RSVP buttons once it is over, at the same time of day')
+            .setDescription('Post it again with fresh RSVPs once it is over, at the same time of day')
             .addChoices(...REPEAT_CHOICES),
         )
         .addChannelOption((o) =>
@@ -100,7 +102,7 @@ export const event: Command = {
       const events = ctx.store.upcomingEvents(guildId);
       const lines = events.map((e) => {
         const going = ctx.store.getRsvps(e.id).going.length;
-        const link = e.channelId && e.messageId ? ` · [post](https://discord.com/channels/${guildId}/${e.channelId}/${e.messageId})` : '';
+        const link = e.channelId && e.messageId ? ` · [post](${messageLink(guildId, e.channelId, e.messageId)})` : '';
         const running = e.endsAt !== null && e.startsAt <= Date.now();
         const when = running ? `🟢 live, ends ${discordTime(e.endsAt!)}` : `${discordTime(e.startsAt, 'f')} (${discordTime(e.startsAt)})${e.endsAt ? ` → ${discordTime(e.endsAt, 't')}` : ''}`;
         return `**#${e.id} ${e.title}** — ${when}${e.repeatDays ? ` · 🔁 ${repeatText(e.repeatDays)}` : ''} · ${going} going${link}`;

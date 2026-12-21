@@ -3,6 +3,7 @@ import express from 'express';
 import type { AppContext } from '../../context.js';
 import type { PanelSession } from '../../db.js';
 import { scanSummary } from '../../discord/riven-embeds.js';
+import { onFluxer } from '../../platform.js';
 import { QueueFullError, screenshotQueue } from '../../queue.js';
 import { disableRivenChannel, recordResult, scanLog, scanTotals, setupRivenChannel } from '../../rivens/channel.js';
 import { scanCard } from '../../rivens/scan.js';
@@ -107,7 +108,7 @@ ${statCard('Slow market read', status.enabled ? (status.pausedMs > 0 ? `paused $
 </div>
 <h2>Scan channel</h2>
 <div class="card"><form class="stack" method="post" action="/admin/rivens/channel">${csrfField(p.session)}
-<p class="muted">Members post a screenshot of an unveiled riven in this channel and Ordis answers with a short grade. Pictures are never saved and messages are not deleted. Needs the Message Content intent to see attachments.</p>
+<p class="muted">Members post a screenshot of an unveiled riven in this channel and Ordis answers with a short grade. Pictures are never saved and messages are not deleted.${onFluxer() ? '' : ' Needs the Message Content intent to see attachments.'}</p>
 <div class="row"><label>Channel${select('channel', channels, current, '— pick a channel —')}</label></div>
 <div><button>${current ? 'Move scanning here' : 'Turn on scanning'}</button></div></form>
 ${current ? `<p>${actionButton(p.session, '/admin/rivens/off', 'Turn scanning off', { danger: true, confirm: true })}</p>` : ''}</div>

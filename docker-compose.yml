@@ -1,10 +1,14 @@
 # Production stack for The Rats Den 69 bot:
-#   bot        – Discord bot + MCP server, image published to Docker Hub by GitHub Actions
+#   bot        – the bot + MCP server, image published to Docker Hub by GitHub Actions
 #   caddy      – HTTPS reverse proxy with automatic Let's Encrypt certificates for BOT_DOMAIN
 #   watchtower – pulls new bot images from Docker Hub and restarts the bot (only the bot)
 #
 # All settings come from variables: a .env file next to this file for `docker compose up -d`,
 # or the stack's environment variables in Portainer. See .env.example.
+#
+# The bot serves one server, on Discord or on Fluxer (CHAT_PLATFORM). For both at once, start only this file's bot a second time,
+# with another project name and another .env, so it gets a volume of its own (docs/fluxer.md):
+#   docker compose -p rats-den-fluxer --env-file .env.fluxer up -d bot
 
 name: rats-den-bot
 
@@ -19,15 +23,20 @@ services:
     image: ${DOCKERHUB_IMAGE:?set DOCKERHUB_IMAGE, e.g. yourname/rats-den-warframe-bot}:${BOT_TAG:-latest}
     restart: unless-stopped
     environment:
-      DISCORD_TOKEN: ${DISCORD_TOKEN:?set DISCORD_TOKEN}
-      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:?set DISCORD_GUILD_ID}
+      CHAT_PLATFORM: ${CHAT_PLATFORM:-discord}
+      # On Discord these two are needed, on Fluxer the two after them. The bot's log says which one is missing.
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      FLUXER_TOKEN: ${FLUXER_TOKEN:-}
+      FLUXER_GUILD_ID: ${FLUXER_GUILD_ID:-}
+      FLUXER_URL: ${FLUXER_URL:-https://fluxer.app}
       CLAN_NAME: ${CLAN_NAME:-The Rats Den 69}
       BOT_NAME: ${BOT_NAME:-Cephalon Ordis}
       CLAN_TIMEZONE: ${CLAN_TIMEZONE:-Europe/Berlin}
       WARFRAME_PLATFORM: ${WARFRAME_PLATFORM:-pc}
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
-      ENABLE_WELCOME: ${ENABLE_WELCOME:-false}
+      ENABLE_WELCOME: ${ENABLE_WELCOME:-}
       WORLDSTATE_POLL_SECONDS: ${WORLDSTATE_POLL_SECONDS:-600}
       ENABLE_MEMBER_LOGGING: ${ENABLE_MEMBER_LOGGING:-false}
       ENABLE_MESSAGE_CONTENT: ${ENABLE_MESSAGE_CONTENT:-false}
@@ -48,8 +57,9 @@ services:
       WATCHTOWER_URL: ${WATCHTOWER_URL:-}
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      FLUXER_CLIENT_SECRET: ${FLUXER_CLIENT_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
-      PANEL_OWNER_IDS: ${PANEL_OWNER_IDS:-603293720061935626}
+      PANEL_OWNER_IDS: ${PANEL_OWNER_IDS:-}
       SEARXNG_URL: ${SEARXNG_URL:-}
       API_MIN_INTERVAL_MS: ${API_MIN_INTERVAL_MS:-500}
       API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-60}

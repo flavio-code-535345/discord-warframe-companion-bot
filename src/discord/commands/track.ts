@@ -1,5 +1,6 @@
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { UserError } from '../../errors.js';
+import { dmSetting } from '../../platform.js';
 import {
   CYCLE_CHOICES,
   MAX_TRACKERS_PER_USER,
@@ -56,12 +57,12 @@ export const track: Command = {
       s
         .setName('incarnon')
         .setDescription('A DM when an Incarnon weapon is up in the Steel Path Circuit this week')
-        .addStringOption((o) => o.setName('weapon').setDescription('Incarnon weapon, e.g. Soma (leave empty to pick from a dropdown)').setMinLength(2).setMaxLength(60).setAutocomplete(true)),
+        .addStringOption((o) => o.setName('weapon').setDescription('Incarnon weapon, e.g. Soma (leave empty to pick from a list)').setMinLength(2).setMaxLength(60).setAutocomplete(true)),
     )
     .addSubcommand((s) =>
       s
         .setName('pick')
-        .setDescription('Choose what to track from a dropdown menu')
+        .setDescription('Choose what to track from a list')
         .addStringOption((o) =>
           o
             .setName('what')
@@ -226,7 +227,7 @@ export const track: Command = {
     if (spec.kind === 'crack') {
       await reply(
         `Tracker **#${created.id}** ${replaced ? 'changed' : 'set'}: ${describeTracker(spec)}. Ordis reads your relics from AlecaFrame and DMs you when a quick fissure is open for the ones worth opening. ` +
-          'Make sure Privacy Settings → Direct Messages from server members is on for this server.',
+          `Make sure ${dmSetting()} is on for this server.`,
       );
       return;
     }
@@ -234,7 +235,7 @@ export const track: Command = {
     const later = spec.kind === 'price' || spec.kind === 'weekly' || spec.kind === 'clanEvent' || spec.kind === 'squad';
     await reply(
       `Tracker **#${created.id}** set: ${describeTracker(spec)}. Ordis will DM you when it ${later ? 'happens' : 'appears, including anything matching right now'}. ` +
-        'Make sure Privacy Settings → Direct Messages from server members is on for this server.',
+        `Make sure ${dmSetting()} is on for this server.`,
     );
   },
 

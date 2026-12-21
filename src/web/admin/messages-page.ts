@@ -4,6 +4,7 @@ import type { AppContext } from '../../context.js';
 import type { PanelSession } from '../../db.js';
 import { MAX_MESSAGE_CHARS, editOwnMessage, ownMessages } from '../../discord/messages.js';
 import { UserError } from '../../errors.js';
+import { linkTo, platform } from '../../platform.js';
 import { escapeHtml as e } from '../status.js';
 import { type Option, type PageContext, csrfField, head, layout, select } from './pages.js';
 
@@ -52,7 +53,7 @@ export function registerMessagesRoutes({ router, ctx, pc, html, audit, channelOp
           ? own
               .map(
                 (m) => `<div class="card stack">
-<div class="muted">${e(when(m.createdTimestamp))} UTC · <a href="${e(m.url)}" target="_blank" rel="noreferrer">open in Discord</a>${m.pinned ? ' · 📌 pinned' : ''}${m.embeds.length ? ` · ${m.embeds.length} embed${m.embeds.length > 1 ? 's' : ''} (kept as they are)` : ''}</div>
+<div class="muted">${e(when(m.createdTimestamp))} UTC · <a href="${e(linkTo(m))}" target="_blank" rel="noreferrer">open in ${platform().name}</a>${m.pinned ? ' · 📌 pinned' : ''}${m.embeds.length ? ` · ${m.embeds.length} embed${m.embeds.length > 1 ? 's' : ''} (kept as they are)` : ''}</div>
 ${m.embeds.length && !m.content ? `<p class="flush muted">This message is only an embed${m.embeds[0]?.title ? ` ("${e(clip(m.embeds[0].title, 60))}")` : ''}. Saving text here adds text above it.</p>` : ''}
 <form class="stack" method="post" action="/admin/messages/edit">${csrfField(p.session)}<input type="hidden" name="channel" value="${e(wanted)}"><input type="hidden" name="message" value="${e(m.id)}">
 <label>Text<textarea name="content" rows="${Math.min(14, Math.max(3, m.content.split('\n').length + 1))}" maxlength="${MAX_MESSAGE_CHARS}" required>${e(m.content)}</textarea></label>
@@ -65,7 +66,7 @@ ${m.embeds.length && !m.content ? `<p class="flush muted">This message is only a
         list = `<div class="flash err">${e(err instanceof UserError ? err.message : 'Could not read that channel.')}</div>`;
       }
     }
-    const body = `${head('Messages', 'Change the text of messages Ordis posted: rules, role guides, notices. Discord only lets him edit his own messages.')}
+    const body = `${head('Messages', `Change the text of messages Ordis posted: rules, role guides, notices. ${platform().name} only lets him edit his own messages.`)}
 <div class="card"><form class="stack" method="get" action="/admin/messages"><div class="row"><label>Channel${select('channel', channels, wanted, '— pick a channel —')}</label></div><div><button class="ghost">Show Ordis's messages</button></div></form></div>
 ${list}`;
     html(res, layout('Messages', body, p));
@@ -86,7 +87,7 @@ ${list}`;
         { name: 'Channel', value: `#${channel.name}` },
         { name: 'New text', value: clip(edited.content, 300) },
       ]);
-      back({ ok: 'Saved. The message in Discord now has the new text.' });
+      back({ ok: `Saved. The message in ${platform().name} now has the new text.` });
     } catch (err) {
       if (!(err instanceof UserError)) console.error('[admin] /messages/edit failed:', err);
       back({ err: err instanceof UserError ? err.message : 'Something went wrong; check the bot logs.' });

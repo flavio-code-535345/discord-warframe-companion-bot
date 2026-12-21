@@ -1,6 +1,7 @@
 import type { GuildTextBasedChannel, Message } from 'discord.js';
+import { onFluxer } from '../platform.js';
 
-/** Discord only bulk-deletes messages younger than 14 days; an hour's margin avoids edge-of-window failures. */
+/** Discord only bulk-deletes messages younger than 14 days (Fluxer any); an hour's margin avoids edge-of-window failures. */
 export const BULK_MAX_AGE_MS = 14 * 24 * 3_600_000 - 3_600_000;
 /** Older messages go one request at a time, so a single run stops after this many. */
 export const OLD_DELETE_CAP = 300;
@@ -30,7 +31,7 @@ export function parseAmount(input: string): number | 'all' | null {
 }
 
 /** Picks up to `remaining` matching messages from one fetched batch (newest first), split by bulk-deletability. */
-export function selectForPurge(batch: PurgeCandidate[], filter: PurgeFilter, remaining: number, now = Date.now()) {
+export function selectForPurge(batch: PurgeCandidate[], filter: PurgeFilter, remaining: number, now = Date.now(), bulkMaxAge = BULK_MAX_AGE_MS) {
   const recent: string[] = [];
   const old: string[] = [];
   for (const m of batch) {
@@ -38,7 +39,7 @@ export function selectForPurge(batch: PurgeCandidate[], filter: PurgeFilter, rem
     if (m.pinned && !filter.includePinned) continue;
     if (filter.userId && m.authorId !== filter.userId) continue;
     if (filter.botsOnly && !m.bot) continue;
-    (now - m.createdTimestamp < BULK_MAX_AGE_MS ? recent : old).push(m.id);
+    (now - m.createdTimestamp < bulkMaxAge ? recent : old).push(m.id);
   }
   return { recent, old };
 }
@@ -66,6 +67,7 @@ export async function runPurge(
   onProgress?: (deleted: number) => Promise<void> | void,
 ): Promise<PurgeResult> {
   const max = limit === 'all' ? Number.POSITIVE_INFINITY : limit;
+  const anyAge = onFluxer();
   let deleted = 0;
   let oldDeleted = 0;
   let oldTried = 0;
@@ -75,9 +77,9 @@ export async function runPurge(
     const batch = await channel.messages.fetch({ limit: 100, before });
     if (!batch.size) break;
     before = batch.last()!.id;
-    const { recent, old } = selectForPurge([...batch.values()].map(candidate), filter, max - deleted);
+    const { recent, old } = selectForPurge([...batch.values()].map(candidate), filter, max - deleted, Date.now(), anyAge ? Number.POSITIVE_INFINITY : BULK_MAX_AGE_MS);
 
-    if (recent.length >= 2) deleted += (await channel.bulkDelete(recent, true)).size;
+    if (recent.length >= 2) deleted += (await channel.bulkDelete(recent, !anyAge)).size;
     else if (recent.length === 1) {
       await channel.messages.delete(recent[0]!);
       deleted++;

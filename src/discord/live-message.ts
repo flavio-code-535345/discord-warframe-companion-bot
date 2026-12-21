@@ -1,5 +1,6 @@
 import type { MessageCreateOptions } from 'discord.js';
 import type { AppContext } from '../context.js';
+import { messageLink } from '../platform.js';
 import { getSendableChannel } from '../services/clan.js';
 
 /**
@@ -32,7 +33,7 @@ export async function postLive(ctx: AppContext, key: string, channelId: string, 
     const old = await getSendableChannel(ctx, previous.channelId).catch(() => null);
     await old?.messages.delete(previous.messageId).catch(() => {});
   }
-  return `https://discord.com/channels/${ctx.config.DISCORD_GUILD_ID}/${channel.id}/${sent.id}`;
+  return messageLink(ctx.config.DISCORD_GUILD_ID, channel.id, sent.id);
 }
 
 /** Edits the posted message; false when there is none (any more). */

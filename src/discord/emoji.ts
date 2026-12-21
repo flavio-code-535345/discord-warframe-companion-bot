@@ -1,5 +1,9 @@
 import type { APIMessageComponentEmoji } from 'discord.js';
 import { own } from '../own.js';
+import { emojiPicture } from '../platform.js';
+
+/** The reason Fluxer's audit log shows for an icon Ordis adds to the server; his own log leaves those out (src/logging/service.ts). */
+export const ICON_REASON = 'Warframe icons for the boards of Ordis';
 
 /**
  * The Warframe icons Ordis writes with. Each logical name lists the custom emojis that can show it (the clan server's own, which staff
@@ -190,7 +194,13 @@ export const hasCustom = (name: EmojiName): boolean => custom(name) !== null;
 /** The picture of the custom emoji (a board's thumbnail), or null when only the Unicode stand-in exists. */
 export function emojiUrl(name: EmojiName, size = 96): string | null {
   const c = custom(name);
-  return c ? `https://cdn.discordapp.com/emojis/${c.id}.${c.animated ? 'gif' : 'png'}?size=${size}` : null;
+  return c ? emojiPicture(c.id, c.animated, size) : null;
+}
+
+/** What to write where the custom emoji of this name can't be shown (Fluxer takes them out of private messages); null for a stranger's. */
+export function standInOf(custom: string): string | null {
+  const hit = (Object.values(EMOJI) as { names: readonly string[]; fallback: string }[]).find((x) => x.names.includes(custom));
+  return hit?.fallback || null;
 }
 
 /** Every logical name with what shows it now. */

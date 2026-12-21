@@ -18,6 +18,7 @@ import { FEEDS } from '../discord/feeds/index.js';
 import { brandIcon } from '../discord/identity.js';
 import { levelTier } from '../leveling/xp.js';
 import { UserError } from '../errors.js';
+import { onFluxer } from '../platform.js';
 import { editLive, postLive } from '../discord/live-message.js';
 import { isStaffRoleName, masteryOfRoleName } from '../ssroles/roles.js';
 
@@ -62,7 +63,7 @@ export function rolesPanel(ctx: AppContext, roles: SelfRole[]): Pick<MessageCrea
     .setTitle('🎭 Roles and notifications')
     .setDescription(
       roles.length
-        ? 'Tell the den what you play on and where you are.\n-# Tap a button to get a role, tap it again to drop it. Only you see the answer.'
+        ? `Tell the den what you play on and where you are.\n-# Tap ${onFluxer() ? 'an emoji below' : 'a button'} to get a role, tap it again to drop it. Only you see the answer.`
         : 'No roles to pick yet.',
     )
     .setFooter({ text: ctx.config.CLAN_NAME, ...(icon ? { iconURL: icon } : {}) });

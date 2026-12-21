@@ -844,6 +844,33 @@ const MIGRATIONS: string[] = [
     first_seen INTEGER
   );
   `,
+  // Fluxer (src/fluxer/, its statements are in state.ts): the buttons and menus of a message, worked with reactions and answers there;
+  // the form a member is filling in, one question at a time; and the messages that delete themselves. Empty on Discord.
+  `
+  CREATE TABLE fluxer_controls (
+    message_id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    user_id TEXT,
+    origin TEXT,
+    source TEXT,
+    layout TEXT NOT NULL,
+    placed TEXT NOT NULL DEFAULT '[]',
+    menus INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_fluxer_controls_channel ON fluxer_controls (channel_id, created_at);
+  CREATE TABLE fluxer_forms (
+    user_id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE fluxer_notes (
+    message_id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    delete_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -1144,6 +1171,12 @@ export class Store {
 
   setDiscordEventId(id: number, discordEventId: string | null): void {
     this.db.prepare('UPDATE events SET discord_event_id = ? WHERE id = ?').run(discordEventId, id);
+  }
+
+  /** Events whose `discordEventId` is this mark (on Fluxer: their post is pinned), cancelled ones too, soonest first. */
+  eventsWithMark(guildId: string, mark: string): ClanEvent[] {
+    const rows = this.db.prepare('SELECT * FROM events WHERE guild_id = ? AND discord_event_id = ? ORDER BY starts_at').all(guildId, mark) as Row[];
+    return rows.map(toEvent);
   }
 
   cancelEvent(id: number): void {

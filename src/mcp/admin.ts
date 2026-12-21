@@ -9,6 +9,7 @@ import {
   PermissionFlagsBits,
   type PermissionOverwriteOptions,
   type Role,
+  type TextChannel,
 } from 'discord.js';
 import { z } from 'zod';
 import { summaryOf, takeBackup } from '../backup/service.js';
@@ -21,22 +22,22 @@ import { requestUpdate, scheduleRestart } from '../selfupdate.js';
 import { planRoleMove } from './role-order.js';
 import { syncChatTopic } from '../discord/chat-topic.js';
 import { cardEmbed, deleteOwnMessage, editOwnMessage, editOwnMessageCard } from '../discord/messages.js';
+import { permissionFlags, permissionLabel, permissionMask, permissionNames } from '../discord/permissions.js';
 import { COLORS } from '../discord/embeds.js';
 import { componentText } from '../discord/feeds/parts.js';
 import { brandIcon } from '../discord/identity.js';
 import { postWelcome } from '../discord/welcome.js';
 import { own } from '../own.js';
+import { linkTo, onFluxer, platform, serverSettings } from '../platform.js';
 import { UserError, assertChannelFree } from '../services/clan.js';
 import { READ_ONLY, snowflake, tool } from './util.js';
 
 /**
- * Server administration over MCP, for restructuring the clan Discord with an AI assistant. Deliberately
+ * Server administration over MCP, for restructuring the clan server with an AI assistant. Deliberately
  * no delete operations: retired channels are archived (moved into a hidden category) so nothing is lost,
  * and every change carries an audit-log reason.
  */
 
-const PERMISSIONS = Object.keys(PermissionFlagsBits) as [keyof typeof PermissionFlagsBits, ...(keyof typeof PermissionFlagsBits)[]];
-const permission = z.enum(PERMISSIONS);
 const ARCHIVE_NAME = '🗄️ ARCHIVE';
 
 /** What update_bot_settings accepts for each channel setting: Ordis posts in the text ones, makes rooms next to the lobby and squad channels inside the category. */
@@ -73,12 +74,11 @@ const CHANNEL_TYPES = {
   stage: ChannelType.GuildStageVoice,
 } as const;
 
-const overwriteSchema = z.object({
-  target_id: snowflake.describe('Role ID, member ID, or the server ID for @everyone'),
-  allow: z.array(permission).default([]),
-  deny: z.array(permission).default([]),
-});
-type OverwriteInput = z.infer<typeof overwriteSchema>;
+interface OverwriteInput {
+  target_id: string;
+  allow: string[];
+  deny: string[];
+}
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
 
@@ -98,7 +98,7 @@ async function guildFor(ctx: AppContext): Promise<{ guild: Guild; me: GuildMembe
 function requirePermission(me: GuildMember, perm: keyof typeof PermissionFlagsBits) {
   if (!me.permissions.has(PermissionFlagsBits[perm])) {
     throw new UserError(
-      `The bot lacks the "${perm}" permission. In Server Settings → Roles, give the bot's role Administrator (or ${perm}) and drag it to the top of the role list.`,
+      `The bot lacks the "${permissionLabel(perm)}" permission. In ${serverSettings()} → Roles, give the bot's role Administrator (or ${permissionLabel(perm)}) and drag it to the top of the role list.`,
     );
   }
 }
@@ -129,8 +129,8 @@ const toCreateOverwrites = (guild: Guild, list: OverwriteInput[]) =>
   list.map((o) => ({
     id: o.target_id,
     type: guild.roles.cache.has(o.target_id) ? OverwriteType.Role : OverwriteType.Member,
-    allow: o.allow,
-    deny: o.deny,
+    allow: permissionMask(o.allow),
+    deny: permissionMask(o.deny),
   }));
 
 function describeChannel(guild: Guild, me: GuildMember, c: NonThreadGuildBasedChannel) {
@@ -148,8 +148,8 @@ function describeChannel(guild: Guild, me: GuildMember, c: NonThreadGuildBasedCh
     overwrites: [...c.permissionOverwrites.cache.values()].map((o) => ({
       target: name(o.id),
       targetId: o.id,
-      allow: o.allow.toArray(),
-      deny: o.deny.toArray(),
+      allow: permissionNames(o.allow.bitfield),
+      deny: permissionNames(o.deny.bitfield),
     })),
   };
 }
@@ -157,11 +157,18 @@ function describeChannel(guild: Guild, me: GuildMember, c: NonThreadGuildBasedCh
 export function registerAdminTools(server: McpServer, ctx: AppContext): void {
   const reasonFor = (reason?: string) => `${ctx.config.BOT_NAME} via MCP${reason ? `: ${reason}` : ''}`.slice(0, 512);
   const log = (msg: string) => console.log(`[mcp-admin] ${msg}`);
+  // The permissions the service has: a name only the other one knows is refused with the list of these.
+  const permission = z.enum(Object.keys(permissionFlags()) as [string, ...string[]]);
+  const overwriteSchema = z.object({
+    target_id: snowflake.describe('Role ID, member ID, or the server ID for @everyone'),
+    allow: z.array(permission).default([]),
+    deny: z.array(permission).default([]),
+  });
 
   server.registerTool(
     'get_server_structure',
     {
-      title: 'Discord server structure',
+      title: 'Server structure',
       description:
         'Full layout of the clan server: categories with their channels (all types, in order) and permission overwrites, roles in order with colors and permissions, server settings, and what the bot itself is allowed to do.',
       annotations: READ_ONLY,
@@ -188,7 +195,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
           highestRole: me.roles.highest.name,
           highestRolePosition: me.roles.highest.position,
           isAdministrator: me.permissions.has(PermissionFlagsBits.Administrator),
-          permissions: me.permissions.toArray(),
+          permissions: permissionNames(me.permissions.bitfield),
         },
         uncategorized: children(null).map((c) => describeChannel(guild, me, c)),
         categories: categories.map((cat) => ({ ...describeChannel(guild, me, cat), channels: children(cat.id).map((c) => describeChannel(guild, me, c)) })),
@@ -203,7 +210,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
             mentionable: r.mentionable,
             managed: r.managed,
             members: r.members.size,
-            permissions: r.permissions.has(PermissionFlagsBits.Administrator) ? ['Administrator'] : r.permissions.toArray(),
+            permissions: r.permissions.has(PermissionFlagsBits.Administrator) ? ['Administrator'] : permissionNames(r.permissions.bitfield),
           })),
         // Custom emojis, written as <:name:id> (<a:name:id> when animated) in messages and embeds.
         emojis: [...emojis.values()].map((e) => ({ id: e.id, name: e.name, animated: e.animated ?? false, available: e.available ?? true })),
@@ -303,17 +310,11 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
       const channel = await getChannel(guild, channel_id);
       const parent = category_id === undefined ? undefined : await getCategory(guild, category_id);
       const before = { name: channel.name, category: channel.parent?.name ?? null, position: channel.rawPosition };
-      const edited = await channel.edit({
-        name,
-        topic,
-        parent: parent === undefined ? undefined : parent,
-        position,
-        lockPermissions: sync_with_category,
-        nsfw,
-        rateLimitPerUser: slowmode_seconds,
-        userLimit: user_limit,
-        reason: reasonFor(reason),
-      } as Parameters<typeof channel.edit>[0]);
+      const change = { name, topic, parent, lockPermissions: sync_with_category, nsfw, rateLimitPerUser: slowmode_seconds, userLimit: user_limit };
+      let edited: NonThreadGuildBasedChannel = channel;
+      if (Object.values(change).some((v) => v !== undefined)) edited = await channel.edit({ ...change, reason: reasonFor(reason) } as Parameters<typeof channel.edit>[0]);
+      // The position counts in the category the channel is in now, so the move comes first.
+      if (position !== undefined) edited = await (edited as TextChannel).setPosition(position, { reason: reasonFor(reason) });
       log(`edited #${before.name} -> #${edited.name}`);
       return { id: edited.id, before, after: { name: edited.name, category: edited.parent?.name ?? null, position: edited.rawPosition } };
     }),
@@ -344,15 +345,17 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
       if (remove) {
         await channel.permissionOverwrites.delete(target, reasonFor(reason));
       } else {
-        const options: PermissionOverwriteOptions = {};
-        for (const p of allow) options[p] = true;
-        for (const p of deny) options[p] = false;
-        for (const p of neutral) options[p] = null;
-        await channel.permissionOverwrites.edit(target, options, { reason: reasonFor(reason) });
+        // By number, which discord.js takes as well as its own names: it has none for what only Fluxer has.
+        const flags = permissionFlags();
+        const options: Record<string, boolean | null> = {};
+        for (const p of allow) options[String(flags[p])] = true;
+        for (const p of deny) options[String(flags[p])] = false;
+        for (const p of neutral) options[String(flags[p])] = null;
+        await channel.permissionOverwrites.edit(target, options as PermissionOverwriteOptions, { reason: reasonFor(reason) });
       }
       const after = channel.permissionOverwrites.cache.get(target.id);
       log(`permissions on #${channel.name} for ${target_id}: ${remove ? 'removed' : 'updated'}`);
-      return { channel: channel.name, target: target_id, allow: after?.allow.toArray() ?? [], deny: after?.deny.toArray() ?? [] };
+      return { channel: channel.name, target: target_id, allow: permissionNames(after?.allow.bitfield ?? 0n), deny: permissionNames(after?.deny.bitfield ?? 0n) };
     }),
   );
 
@@ -371,7 +374,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
       if (channel.type === ChannelType.GuildCategory) throw new UserError('Archive the channels inside a category, not the category itself.');
       const previous = {
         category: channel.parent ? { id: channel.parent.id, name: channel.parent.name } : null,
-        overwrites: [...channel.permissionOverwrites.cache.values()].map((o) => ({ target_id: o.id, allow: o.allow.toArray(), deny: o.deny.toArray() })),
+        overwrites: [...channel.permissionOverwrites.cache.values()].map((o) => ({ target_id: o.id, allow: permissionNames(o.allow.bitfield), deny: permissionNames(o.deny.bitfield) })),
       };
       // Case doesn't matter: the category was first created as "🗄️ Archive" and later renamed to match the other categories.
       let archive = guild.channels.cache.find((c): c is CategoryChannel => c.type === ChannelType.GuildCategory && c.name.toLowerCase() === ARCHIVE_NAME.toLowerCase());
@@ -408,7 +411,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
     tool(async ({ name, color, hoist, mentionable, permissions, reason }) => {
       const { guild, me } = await guildFor(ctx);
       requirePermission(me, 'ManageRoles');
-      const role = await guild.roles.create({ name, color: hexColor(color), hoist, mentionable, permissions: permissions ?? [], reason: reasonFor(reason) });
+      const role = await guild.roles.create({ name, color: hexColor(color), hoist, mentionable, permissions: permissionMask(permissions ?? []), reason: reasonFor(reason) });
       log(`created role ${role.name} (${role.id})`);
       return { id: role.id, name: role.name, position: role.position };
     }),
@@ -439,12 +442,12 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
       if (!role) throw new UserError(`Role ${role_id} does not exist.`);
       if (role.managed) throw new UserError(`${role.name} is managed by an integration and can't be edited.`);
       if (role.position >= me.roles.highest.position) {
-        throw new UserError(`${role.name} is at or above the bot's highest role. Drag the bot's role above it in Server Settings → Roles.`);
+        throw new UserError(`${role.name} is at or above the bot's highest role. Drag the bot's role above it in ${serverSettings()} → Roles.`);
       }
       // Checked before anything is changed, so a refused move doesn't leave the rename or the new permissions half applied.
       if (position !== undefined && position >= me.roles.highest.position) throw new UserError("A role can't be moved to or above the bot's own highest role.");
       const before = { name: role.name, color: role.hexColor, position: role.position };
-      const edited = await role.edit({ name, color: hexColor(color), hoist, mentionable, permissions, reason: reasonFor(reason) });
+      const edited = await role.edit({ name, color: hexColor(color), hoist, mentionable, permissions: permissions && permissionMask(permissions), reason: reasonFor(reason) });
       if (position !== undefined) {
         // Renumber the roles below the bot from fresh data and send only the ones that change: Role#setPosition also sends
         // roles above the bot (Discord refuses that), and a lone role collides with the cached numbers.
@@ -487,9 +490,9 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
     'edit_server',
     {
       title: 'Edit server settings',
-      description: 'Sets the system channel (Discord join/boost messages), the AFK voice channel and the verification level (what a new member needs before they can write: 0 none, 1 verified email, 2 account older than 5 minutes, 3 member for 10 minutes, 4 verified phone).',
+      description: `Sets the system channel (${platform().name}'s own ${onFluxer() ? 'join' : 'join/boost'} messages), the AFK voice channel and the verification level (what a new member needs before they can write: 0 none, 1 verified email, 2 account older than 5 minutes, 3 member for 10 minutes${onFluxer() ? '' : ', 4 verified phone'}).`,
       inputSchema: {
-        verification_level: z.number().int().min(0).max(4).optional(),
+        verification_level: z.number().int().min(0).max(onFluxer() ? 3 : 4).optional(),
         system_channel_id: snowflake.nullable().optional(),
         afk_channel_id: snowflake.nullable().optional(),
         afk_timeout_seconds: z.union([z.literal(60), z.literal(300), z.literal(900), z.literal(1800), z.literal(3600)]).optional(),
@@ -516,8 +519,11 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
     'read_messages',
     {
       title: 'Read channel messages',
-      description:
-        'Reads the latest messages of a text channel (newest first, up to 100), including embed text, what Components V2 messages show (the World State boards: their text, then each row of buttons and menus as [label]) and attachment links. Use it to see what is there before rewriting or clearing a channel.',
+      description: `Reads the latest messages of a text channel (newest first, up to 100), including embed text, ${
+        onFluxer()
+          ? 'which for a World State board ends with what the reactions under it do,'
+          : 'what Components V2 messages show (the World State boards: their text, then each row of buttons and menus as [label])'
+      } and attachment links. Use it to see what is there before rewriting or clearing a channel.`,
       inputSchema: { channel_id: snowflake, limit: z.number().int().min(1).max(100).optional() },
       annotations: READ_ONLY,
     },
@@ -547,8 +553,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
     'clear_messages',
     {
       title: 'Clear a channel',
-      description:
-        'PERMANENTLY deletes every message in a text channel, pinned ones included (messages older than 14 days go one by one, up to 300 per call). Read the channel first and get the user to confirm: it cannot be undone. Requires confirm: true.',
+      description: `PERMANENTLY deletes every message in a text channel, pinned ones included${onFluxer() ? '' : ' (messages older than 14 days go one by one, up to 300 per call)'}. Read the channel first and get the user to confirm: it cannot be undone. Requires confirm: true.`,
       inputSchema: { channel_id: snowflake, confirm: z.literal(true) },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
@@ -578,7 +583,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
       const message = await channel.send({ content, allowedMentions: { parse: [] } });
       if (pin) await message.pin();
       log(`posted in #${channel.name}${pin ? ' (pinned)' : ''}`);
-      return { messageId: message.id, link: message.url, pinned: Boolean(pin) };
+      return { messageId: message.id, link: linkTo(message), pinned: Boolean(pin) };
     }),
   );
 
@@ -587,7 +592,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
     {
       title: 'Edit a bot message',
       description:
-        'Replaces the text of a message the bot wrote earlier (a rules post, a role guide, a notice), keeping its embeds. With `embed`, the message becomes an embed in the same look as Ordis panels (brand colour, optional clan logo and footer) and `content` is an optional line above it (empty removes the old text). Discord only lets the bot edit its own messages: find the message_id with read_messages (bot: true), and anything written by a person is refused. Visible to everyone in that channel: confirm the new text with the user first. Mentions never ping.',
+        `Replaces the text of a message the bot wrote earlier (a rules post, a role guide, a notice), keeping its embeds. With \`embed\`, the message becomes an embed in the same look as Ordis panels (brand colour, optional clan logo and footer) and \`content\` is an optional line above it (empty removes the old text). ${platform().name} only lets the bot edit its own messages: find the message_id with read_messages (bot: true), and anything written by a person is refused. Visible to everyone in that channel: confirm the new text with the user first. Mentions never ping.`,
       inputSchema: {
         channel_id: snowflake,
         message_id: snowflake,
@@ -614,7 +619,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
         ? await editOwnMessageCard(channel, message_id, cardEmbed(embed, { color: COLORS.brand, icon: brandIcon(ctx) }), botId, content ?? '')
         : await editOwnMessage(channel, message_id, content ?? '', botId);
       log(`edited a bot message in #${channel.name}`);
-      return { messageId: message.id, link: message.url };
+      return { messageId: message.id, link: linkTo(message) };
     }),
   );
 
@@ -659,7 +664,7 @@ export function registerAdminTools(server: McpServer, ctx: AppContext): void {
     'create_backup',
     {
       title: 'Back up the server',
-      description: 'Takes a server backup now. Good practice before restructuring the server. Restoring is done by an admin with /backup load in Discord.',
+      description: `Takes a server backup now. Good practice before restructuring the server. Restoring is done by an admin with /backup load in ${platform().name}.`,
       inputSchema: { label: z.string().max(80).optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },

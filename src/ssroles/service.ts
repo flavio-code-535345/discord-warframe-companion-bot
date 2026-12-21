@@ -6,6 +6,7 @@ import { brandIcon } from '../discord/identity.js';
 import { DANGEROUS } from '../discord/permissions.js';
 import { modLog } from '../moderation/service.js';
 import { normalizeImage } from '../imaging/sniff.js';
+import { platform } from '../platform.js';
 import { UserError, assertChannelFree, getSendableChannel } from '../services/clan.js';
 import { FINGERPRINT_BYTES, MATCH_THRESHOLD, bestSimilarity, decodeImage, enlargeTo, findEmblem, fingerprint } from './emblem.js';
 import { ocr } from './ocr.js';
@@ -193,7 +194,7 @@ export async function syncNickname(member: GuildMember, inGameName: string | nul
 }
 
 const nicknameLine = (r: NicknameResult): string[] =>
-  r === null || r.status === 'same' ? [] : [r.status === 'set' ? `**Nickname:** ${r.name}` : `I couldn't change your nickname to ${r.name} (Discord doesn't let me rename you), so do that yourself.`];
+  r === null || r.status === 'same' ? [] : [r.status === 'set' ? `**Nickname:** ${r.name}` : `I couldn't change your nickname to ${r.name} (${platform().name} doesn't let me rename you), so do that yourself.`];
 
 /** True when the roster's in-game name ("TheRareGamer") is one this member verified with a profile card ("TheRareGamer#1234"). */
 export function ownsName(verified: string[], rosterName: string): boolean {

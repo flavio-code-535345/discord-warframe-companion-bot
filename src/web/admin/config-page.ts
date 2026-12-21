@@ -1,7 +1,7 @@
 import type { Request, RequestHandler, Response, Router } from 'express';
 import type { AppContext } from '../../context.js';
 import type { PanelSession } from '../../db.js';
-import { ENV_ONLY, SETTINGS, type SettingDef, type SettingState, adoptEnvironment, parseSetting, resetSetting, setSetting, settingStates, show } from '../../runtime-config.js';
+import { type SettingDef, type SettingState, adoptEnvironment, envOnly as environmentOnly, parseSetting, resetSetting, setSetting, settingStates, settingsHere, show } from '../../runtime-config.js';
 import { UserError } from '../../errors.js';
 import { scheduleRestart } from '../../selfupdate.js';
 import { api } from '../../warframe/fetch.js';
@@ -42,7 +42,7 @@ export function registerConfigRoutes({ router, ctx, pc, html, action, audit }: D
   router.get('/config', (req, res) => {
     const p = pc(res, 'config', req);
     const all = settingStates(config, store);
-    const groups = [...new Set(SETTINGS.map((s) => s.group))];
+    const groups = [...new Set(settingsHere().map((s) => s.group))];
     const retire = all.filter((s) => s.source === 'panel' && process.env[s.def.key]).map((s) => s.def.key);
     const pending = all.filter((s) => s.pendingRestart);
 
@@ -71,7 +71,7 @@ ${pending.length ? `<div class="flash err">Needs a restart to take effect: ${pen
 ${holds.length ? holds.map((h) => `<p class="flush">⏸ <code>${e(h.host)}</code> paused for ${e(formatDuration(h.until - Date.now()))}: ${e(h.reason)}</p>`).join('') : '<p class="flush">No host is paused.</p>'}</div>`;
     const line = (name: string, q: typeof screenshotQueue) => `<p class="flush"><strong>${name}</strong>: ${q.snapshot().running} running (up to ${q.config.concurrency}), ${q.snapshot().waiting} waiting · ${q.stats.served} served, ${q.stats.waitedOnce} had to wait, ${q.stats.refused} turned away since the last restart</p>`;
     const queues = `<h2>Queues</h2><div class="card stack">${line('Screenshots', screenshotQueue)}</div>`;
-    const envOnly = `<h2>Still environment-only</h2><div class="card">${ENV_ONLY.map((o) => `<p class="flush"><code>${o.names.map(e).join('</code> <code>')}</code><br><span class="muted">${e(o.why)}</span></p>`).join('<hr>')}</div>`;
+    const envOnly = `<h2>Still environment-only</h2><div class="card">${environmentOnly().map((o) => `<p class="flush"><code>${o.names.map(e).join('</code> <code>')}</code><br><span class="muted">${e(o.why)}</span></p>`).join('<hr>')}</div>`;
     html(res, layout('Config', `${head('Config', 'Settings that used to be environment variables, editable without a redeploy.')}${intro}${forms}${queues}${activity}${envOnly}`, p));
   });
 
@@ -79,7 +79,7 @@ ${holds.length ? holds.map((h) => `<p class="flush">⏸ <code>${e(h.host)}</code
     '/config/save',
     action('config', async (req, session) => {
       const group = typeof req.body.group === 'string' ? req.body.group : '';
-      const defs: SettingDef[] = SETTINGS.filter((s) => s.group === group);
+      const defs: SettingDef[] = settingsHere().filter((s) => s.group === group);
       if (!defs.length) throw new UserError('Unknown group.');
       const current = states();
       const changes: { def: SettingDef; raw: string | null }[] = [];

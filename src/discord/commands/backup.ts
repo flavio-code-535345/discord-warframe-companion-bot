@@ -11,18 +11,23 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from 'discord.js';
-import { type RestoreOptions, currentState, planRestore, restoreBackup } from '../../backup/restore.js';
+import { type RestoreOptions, type RestorePlan, canRestoreAll, currentState, planRestore, restoreBackup } from '../../backup/restore.js';
 import { KEEP_AUTO_BACKUPS, summaryOf, takeBackup } from '../../backup/service.js';
-import { type ServerBackup, parseBackup, summarize } from '../../backup/snapshot.js';
+import { type ServerBackup, isForeign, parseBackup, summarize } from '../../backup/snapshot.js';
 import type { AppContext } from '../../context.js';
 import type { StoredBackup } from '../../db.js';
 import { modLog } from '../../moderation/service.js';
 import { UserError } from '../../errors.js';
+import { onFluxer, platform } from '../../platform.js';
 import { discordTime } from '../../time.js';
 import type { Command } from '../command.js';
 import { COLORS, clampLines } from '../embeds.js';
 
-const DOWNLOAD_LIMIT_BYTES = 9.5 * 1024 * 1024;
+/** How long a restore takes on Fluxer, which lets a bot make 10 roles and 10 channels a minute, and 10 emojis in half of one. */
+const fluxerMinutes = (plan: RestorePlan): number => Math.floor(plan.rolesCreate.length / 10) + Math.floor(plan.channelsCreate.length / 10) + Math.floor(plan.emojisCreate.length / 20);
+
+/** What fits in one upload: 10 MB on Discord, 50 on Fluxer. */
+const downloadLimit = () => (onFluxer() ? 49 : 9.5) * 1024 * 1024;
 const kb = (bytes: number) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 function describe(b: StoredBackup): string {
@@ -138,7 +143,7 @@ export const backup: Command = {
       const embed = new EmbedBuilder()
         .setColor(COLORS.brand)
         .setTitle(`Backup #${stored.id}${stored.label ? ` · ${stored.label}` : ''}`)
-        .setDescription(`${describe(stored)}\nFrom server **${data.guild.name}** (\`${data.guild.id}\`). Messages ${data.includesMessages ? 'included' : 'not included (needs ENABLE_MESSAGE_CONTENT)'}.`)
+        .setDescription(`${describe(stored)}\nFrom server **${data.guild.name}** (\`${data.guild.id}\`). Messages ${data.includesMessages ? 'included' : `not included${isForeign(data) ? '' : ' (needs ENABLE_MESSAGE_CONTENT)'}`}.`)
         .addFields(
           { name: 'Channels', value: clampLines(tree, 1000) },
           {
@@ -157,7 +162,7 @@ export const backup: Command = {
       const id = interaction.options.getInteger('id', true);
       const { stored } = load(ctx, id);
       const data = ctx.store.getBackupData(guildId, id)!;
-      if (Buffer.byteLength(data) > DOWNLOAD_LIMIT_BYTES) throw new UserError('This backup is too large for a Discord upload.');
+      if (Buffer.byteLength(data) > downloadLimit()) throw new UserError(`This backup is too large for an upload to ${platform().name}.`);
       const date = new Date(stored.createdAt).toISOString().slice(0, 10);
       await interaction.reply({
         content: `💾 Backup #${id}. Keep this file somewhere safe; \`/backup import\` brings it back, even on a new server.`,
@@ -169,7 +174,7 @@ export const backup: Command = {
 
     if (sub === 'import') {
       const file = interaction.options.getAttachment('file', true);
-      if (file.size > 25 * 1024 * 1024) throw new UserError('That file is too large to be an Ordis backup.');
+      if (file.size > Math.max(25 * 1024 * 1024, downloadLimit())) throw new UserError('That file is too large to be an Ordis backup.');
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const text = await fetch(file.url, { signal: AbortSignal.timeout(30_000) }).then((r) => r.text());
       let data: ServerBackup;
@@ -207,14 +212,20 @@ export const backup: Command = {
     };
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const guild = await ctx.client.guilds.fetch(guildId);
-    const plan = planRestore(await currentState(guild), data, opts);
-    const changes = plan.rolesCreate.length + plan.rolesUpdate.length + plan.channelsCreate.length + plan.channelsUpdate.length + plan.emojisCreate.length + plan.bansAdd;
+    const plan = planRestore(await currentState(guild, data), data, opts);
+    const notes = [
+      isForeign(data) ? `This backup is of a server on ${data.platform === 'fluxer' ? 'Fluxer' : 'Discord'}. People have other IDs here, so its bans and the permissions of single members are left out.` : null,
+      canRestoreAll(await guild.members.fetchMe()) ? null : "⚠️ Ordis is no administrator here: he can't make roles with more rights than his own, or channels in a private category. Give his role **Administrator** before you restore; afterwards you can take it away again.",
+      onFluxer() && fluxerMinutes(plan) >= 1 ? `Fluxer lets a bot make 10 roles and 10 channels a minute, so this takes about ${fluxerMinutes(plan) + 1} minutes. If it is cut short, load the backup again: Ordis goes on where he was.` : null,
+    ].filter(Boolean);
+    // Only messages are left when a restore in another server was cut short before the last step.
+    const changes = plan.rolesCreate.length + plan.rolesUpdate.length + plan.channelsCreate.length + plan.channelsUpdate.length + plan.emojisCreate.length + plan.bansAdd || plan.messageChannels;
     const list = (names: string[]) => (names.length ? clampLines([names.join(', ')], 900) : '—');
     const embed = new EmbedBuilder()
       .setColor(opts.mode === 'sync' ? COLORS.danger : COLORS.warn)
       .setTitle(`Restore preview: backup #${stored.id} (${opts.mode === 'sync' ? 'full sync' : 'missing only'})`)
       .setDescription(
-        `${describe(stored)}\n\n${changes ? `Ordis will make **${changes}** change${changes === 1 ? '' : 's'}. Nothing gets deleted, and Ordis takes a fresh backup first so this can be undone.` : '✅ Nothing is missing: the server already matches this backup.'}`,
+        `${describe(stored)}\n\n${changes ? `Ordis will make **${changes}** change${changes === 1 ? '' : 's'}. Nothing gets deleted, and Ordis takes a fresh backup first so this can be undone.` : '✅ Nothing is missing: the server already matches this backup.'}${notes.length ? `\n\n${notes.join('\n')}` : ''}`,
       )
       .addFields(
         { name: `Recreate roles (${plan.rolesCreate.length})`, value: list(plan.rolesCreate) },

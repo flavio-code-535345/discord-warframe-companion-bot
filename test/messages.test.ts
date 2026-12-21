@@ -49,7 +49,7 @@ describe('editing the bot\'s own messages', () => {
     await assert.rejects(editOwnMessage(ch, 'a', 'x', BOT), /only edit messages he wrote/);
     await assert.rejects(editOwnMessage(ch, 'zzz', 'x', BOT), /no longer exists/);
     await assert.rejects(editOwnMessage(ch, 'b', '   ', BOT), /cannot be empty/);
-    await assert.rejects(editOwnMessage(ch, 'b', 'x'.repeat(MAX_MESSAGE_CHARS + 1), BOT), /Discord allows 2000/);
+    await assert.rejects(editOwnMessage(ch, 'b', 'x'.repeat(MAX_MESSAGE_CHARS + 1), BOT), /the limit is 2000/);
     assert.deepEqual(edited, []);
   });
 });
@@ -66,7 +66,7 @@ describe('turning a bot message into an embed', () => {
 
   it("refuses an embed over Discord's total limit", () => {
     const fields = Array.from({ length: 7 }, (_, i) => ({ name: `f${i}`, value: 'x'.repeat(1000) }));
-    assert.throws(() => cardEmbed({ title: 't', fields }, { color: 1 }), /Discord allows 6000/);
+    assert.throws(() => cardEmbed({ title: 't', fields }, { color: 1 }), /the limit is 6000/);
   });
 
   it("replaces the old text with the embed, and refuses someone else's message", async () => {

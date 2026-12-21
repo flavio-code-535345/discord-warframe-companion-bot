@@ -4,11 +4,13 @@ import { ChannelType, type Guild } from 'discord.js';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { KEEP_AUTO_COPIES, copyDatabase, listDatabaseCopies } from '../../backup/database.js';
 import { summaryOf, takeBackup } from '../../backup/service.js';
+import { envName } from '../../config.js';
 import type { AppContext } from '../../context.js';
 import type { GuildSettings, PanelSession } from '../../db.js';
 import { validImageUrl } from '../../lfg/lifecycle.js';
 import { HONEYPOT_ACTIONS, disableHoneypot, honeypotAction, setupHoneypot } from '../../moderation/honeypot.js';
 import { modLog } from '../../moderation/service.js';
+import { control, linkTo, onFluxer, platform } from '../../platform.js';
 import { REPEAT_DAYS, UserError, assertChannelFree, cancelClanEvent, createClanEvent, postAnnouncement, repeatText, setClanEventRepeat } from '../../services/clan.js';
 import { parseWhen } from '../../time.js';
 import { escapeHtml as e } from '../status.js';
@@ -41,14 +43,14 @@ const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace('
 const kb = (bytes: number) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const id = (v: unknown) => (typeof v === 'string' && /^\d{15,22}$/.test(v) ? v : null);
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-/** A Discord ID from the address (/members/<id>/remove): anything else is refused before it reaches Discord or the database. */
+/** An ID from the address (/members/<id>/remove): anything else is refused before it reaches the chat service or the database. */
 const idParam = (v: unknown): string => {
   const found = id(v);
-  if (!found) throw new UserError('That is not a Discord ID.');
+  if (!found) throw new UserError(`That is not a ${platform().name} ID.`);
   return found;
 };
 
-/** The /admin web panel: Discord login, whitelist check on every request, CSRF token on every form. */
+/** The /admin web panel: login with the chat account, whitelist check on every request, CSRF token on every form. */
 export function adminRouter(ctx: AppContext): Router {
   const { config, store, client } = ctx;
   const router = express.Router();
@@ -83,7 +85,7 @@ export function adminRouter(ctx: AppContext): Router {
   };
 
   if (!enabled) {
-    const missing = [!config.DISCORD_CLIENT_SECRET && 'DISCORD_CLIENT_SECRET', !config.PUBLIC_URL && 'PUBLIC_URL'].filter((m): m is string => Boolean(m));
+    const missing = [!config.DISCORD_CLIENT_SECRET && envName('DISCORD_CLIENT_SECRET', platform().id), !config.PUBLIC_URL && 'PUBLIC_URL'].filter((m): m is string => Boolean(m));
     console.warn(`[admin] panel disabled: missing ${missing.join(', ')}`);
     router.use((_req, res) => html(res, notConfiguredPage(pc(res), missing), 503));
     return router;
@@ -103,8 +105,8 @@ export function adminRouter(ctx: AppContext): Router {
     const expected = unsign(parseCookies(req.headers.cookie)[STATE_COOKIE], key());
     const fail = (msg: string) => html(res.setHeader('Set-Cookie', clearCookie(STATE_COOKIE)), loginPage({ ...pc(res), flash: { err: msg } }, config.CLAN_NAME), 400);
     if (!expected || !safeEqual(text(req.query.state, 200), expected)) return fail('That login link expired or was not started here. Please try again.');
-    const code = text(req.query.code, 200);
-    if (!code) return fail('Discord did not send a login code. Please try again.');
+    const code = text(req.query.code, 256);
+    if (!code) return fail(`${platform().name} did not send a login code. Please try again.`);
     const clientId = client.application?.id ?? client.user?.id ?? '';
     try {
       const user = await exchangeCode(clientId, config, code);
@@ -391,7 +393,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
 <label>Ping role (optional)${select('role', roles, null, '— no ping —')}</label>
 </div>
 <label>Title (optional)<input name="title" maxlength="256"></label>
-<label>Message (Discord markdown)<textarea name="message" maxlength="4000" required></textarea></label>
+<label>Message (${platform().name} markdown)<textarea name="message" maxlength="4000" required></textarea></label>
 <div><button>Post announcement</button></div></form></div>`;
     html(res, layout('Announce', body, p));
   });
@@ -402,7 +404,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
       const message = text(req.body.message, 4000);
       if (!message) throw new UserError('Write a message first.');
       const sent = await postAnnouncement(ctx, { message, title: text(req.body.title, 256) || null, channelId: id(req.body.channel), pingRoleId: id(req.body.role) });
-      await audit(session, 'Posted an announcement', [{ name: 'Message', value: sent.url }]);
+      await audit(session, 'Posted an announcement', [{ name: 'Message', value: linkTo(sent) }]);
       return 'Announcement posted.';
     }),
   );
@@ -420,7 +422,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
       })
       .join('');
     const repeatOptions: Option[] = REPEAT_DAYS.map((days) => ({ value: String(days), label: repeatText(days).replace(/^e/, 'E') }));
-    const body = `${head('Events', 'Clan events get RSVP buttons in the announcements channel and a reminder 15 minutes before they start.')}
+    const body = `${head('Events', `Clan events get RSVP ${control()}s in the announcements channel and a reminder 15 minutes before they start.`)}
 <div class="card"><form class="stack" method="post" action="/admin/events">${csrfField(p.session)}
 <div class="row">
 <label>Title<input name="title" maxlength="200" required></label>
@@ -429,7 +431,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
 <label>Repeats${select('repeat', repeatOptions, null, '— no, only once —')}</label>
 </div>
 <label>Description (optional)<textarea name="description" maxlength="2000"></textarea></label>
-<div class="actions"><button>Create event</button> <span class="muted">Posted with RSVP buttons in the announcements channel. A repeating event is posted again once it is over, at the same time of day in ${e(config.CLAN_TIMEZONE)} (the clan time zone on the Config page).</span></div></form></div>
+<div class="actions"><button>Create event</button> <span class="muted">Posted with RSVP ${control()}s in the announcements channel. A repeating event is posted again once it is over, at the same time of day in ${e(config.CLAN_TIMEZONE)} (the clan time zone on the Config page).</span></div></form></div>
 <h2>Upcoming</h2>
 <div class="card">${events.length ? `<table><tr><th>#</th><th>Title</th><th>When</th><th>Repeats</th><th>RSVPs</th><th></th></tr>${rows}</table><p class="muted">Cancel takes one round off: a repeating event is still posted again afterwards, until it is told to stop repeating.</p>` : '<p class="muted">Nothing scheduled.</p>'}</div>`;
     html(res, layout('Events', body, p));
@@ -496,7 +498,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
     ).join('');
     const body = `${head('Members', 'Who has registered their in-game name, and who has been warned.')}
 <h2>Roster (${members.length})</h2>
-<div class="card">${members.length ? `<table><tr><th>In-game name</th><th>Discord</th><th>MR</th><th>Platform</th><th></th></tr>${memberRows}</table>` : '<p class="muted">Nobody has registered with /clan register yet.</p>'}</div>
+<div class="card">${members.length ? `<table><tr><th>In-game name</th><th>${platform().name}</th><th>MR</th><th>Platform</th><th></th></tr>${memberRows}</table>` : '<p class="muted">Nobody has registered with /clan register yet.</p>'}</div>
 <h2>Warnings</h2>
 <div class="card">${warnedUsers.length ? `<table><tr><th>Member</th><th>Count</th><th>Warnings</th><th></th></tr>${warningRows}</table>` : '<p class="muted">No warnings.</p>'}</div>`;
     html(res, layout('Members', body, p));
@@ -538,7 +540,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
     const body = `${head('Backups', 'Snapshots of the server (roles, channels, emojis, bans and Ordis settings). A new one is taken every day and the newest 14 are kept.')}
 <div class="card"><form class="stack" method="post" action="/admin/backups">${csrfField(p.session)}
 <div class="row"><label>Label (optional)<input name="label" maxlength="80"></label></div>
-<div class="actions"><button>Back up now</button> <span class="muted">Restoring is done in Discord with <code>/backup load</code>, which previews every change first.</span></div></form></div>
+<div class="actions"><button>Back up now</button> <span class="muted">Restoring is done in ${platform().name} with <code>/backup load</code>, which previews every change first.</span></div></form></div>
 <div class="card">${list.length ? `<table><tr><th>#</th><th>Taken</th><th>Kind</th><th>Contents</th><th></th></tr>${rows}</table>` : '<p class="muted">No backups yet.</p>'}</div>
 <h2>Database copies</h2>
 <div class="card"><p class="muted">Ordis's own database: members, trackers, levels, settings, the riven and relic data, and the server backups above. One copy is made every night and the newest ${KEEP_AUTO_COPIES} are kept in <code>data/backups</code> on the server. A copy leaves out the API cache and the panel logins. Putting one back is described in the README.</p>
@@ -634,9 +636,9 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
     const body = `${head('Admins', 'Who may sign in to this panel. Owners come from PANEL_OWNER_IDS; everyone else is added here.')}
 <div class="card"><form class="stack" method="post" action="/admin/admins">${csrfField(p.session)}
 <div class="row">
-<label>Discord user ID<input name="user_id" pattern="\\d{15,22}" required placeholder="e.g. 603293720061935626"></label>
+<label>${platform().name} user ID<input name="user_id" pattern="\\d{15,22}" required placeholder="e.g. 603293720061935626"></label>
 <label>Note (optional)<input name="note" maxlength="100" placeholder="e.g. clan officer"></label>
-</div><div class="actions"><button>Add admin</button> <span class="muted">Right-click a member in Discord → Copy User ID (Developer Mode on).</span></div></form></div>
+</div><div class="actions"><button>Add admin</button> <span class="muted">Right-click a member in ${platform().name} → Copy ${onFluxer() ? 'user ID' : 'User ID (Developer Mode on)'}.</span></div></form></div>
 <div class="card"><table><tr><th>User</th><th>ID</th><th>Role</th><th></th></tr>${owners.join('')}${admins.join('')}</table></div>`;
     html(res, layout('Admins', body, p));
   });
@@ -645,9 +647,9 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
     '/admins',
     action('admins', async (req, session) => {
       const userId = id(req.body.user_id);
-      if (!userId) throw new UserError('That is not a Discord user ID (15-22 digits).');
+      if (!userId) throw new UserError(`That is not a ${platform().name} user ID (15-22 digits).`);
       const user = await client.users.fetch(userId).catch(() => null);
-      if (!user) throw new UserError('Discord has no user with that ID.');
+      if (!user) throw new UserError(`${platform().name} has no user with that ID.`);
       if (user.bot) throw new UserError("Bots can't be panel admins.");
       store.addPanelAdmin(userId, session.userId, text(req.body.note, 100) || null);
       await audit(session, `Added ${user.username} as a panel admin`);

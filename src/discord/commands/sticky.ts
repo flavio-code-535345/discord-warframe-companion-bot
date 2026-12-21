@@ -16,6 +16,7 @@ import { UserError } from '../../errors.js';
 import { MAX_STICKY_LENGTH, MAX_STICKY_TITLE, checkStickyChannel, removeSticky, saveSticky } from '../../sticky/service.js';
 import type { Command } from '../command.js';
 import { COLORS } from '../embeds.js';
+import { permissionLabel } from '../permissions.js';
 
 const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const;
 const MODAL_PREFIX = 'sticky:save:';
@@ -108,7 +109,7 @@ export const isStickyModal = (customId: string) => customId.startsWith(MODAL_PRE
 export async function handleStickyModal(interaction: ModalSubmitInteraction, ctx: AppContext): Promise<void> {
   const [channelId, mode] = interaction.customId.slice(MODAL_PREFIX.length).split(':');
   if (!channelId) throw new UserError('That form is out of date. Run the command again.');
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) throw new UserError('You need the Manage Messages permission for this.');
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) throw new UserError(`You need the ${permissionLabel('ManageMessages')} permission for this.`);
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const clean = mode === 'clean';
   await saveSticky(ctx, {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type ActionRowBuilder, type ContainerBuilder, MessageFlags, type MessageActionRowComponentBuilder } from 'discord.js';
 import type { AppContext } from '../context.js';
+import { messageLink } from '../platform.js';
 
 /**
  * A board is the set of messages Ordis keeps current in one channel (the World State channels): Components V2 messages, each a
@@ -78,7 +79,7 @@ export async function syncBoard(
 ): Promise<BoardResult> {
   const now = opts.now ?? Date.now();
   const key = boardKey(boardId, channel.id);
-  const link = (id: string) => `https://discord.com/channels/${channel.guildId}/${channel.id}/${id}`;
+  const link = (id: string) => messageLink(channel.guildId, channel.id, id);
   const v = opts.version ?? '1';
   const hashes = render(0).map((m) => `${fingerprint(m)}:${v}`);
   const saved = readRecord(ctx.store.getMeta(key));
@@ -133,10 +134,10 @@ export async function syncBoard(
   return { url: link(ids[0]!), action: 'posted' };
 }
 
-/** Removes a board's messages and forgets it (its channel was switched off or moved). */
 /** The ids of a board's messages in a channel, top to bottom (empty before it was posted). */
 export const boardMessageIds = (ctx: Pick<AppContext, 'store'>, boardId: string, channelId: string): string[] => readRecord(ctx.store.getMeta(boardKey(boardId, channelId)))?.ids ?? [];
 
+/** Removes a board's messages and forgets it (its channel was switched off or moved). */
 export async function clearBoard(ctx: Pick<AppContext, 'store'>, channel: Pick<BoardChannel, 'id' | 'messages'>, boardId: string): Promise<void> {
   const key = boardKey(boardId, channel.id);
   const saved = readRecord(ctx.store.getMeta(key));

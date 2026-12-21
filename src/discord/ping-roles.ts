@@ -100,7 +100,7 @@ export async function convertPingRoles(ctx: AppContext): Promise<PingRoleConvers
       `You had the ${m.roles.map((r) => `**${r}**`).join(', ')} role${m.roles.length === 1 ? '' : 's'}, so Ordis keeps telling you about:`,
       ...m.specs.map((spec) => `• ${describeTracker(spec)}`),
       '',
-      '-# Change it any time: the **My notifications** button under a World State board lists and removes them, the 🔔 menus there add more, and `/track list` works everywhere.',
+      '-# Change it any time: **My notifications** under a World State board lists and removes them, the 🔔 menus there add more, and `/track list` works everywhere.',
     ];
     await sendDm(ctx, userId, noticeDm('🔔 Your notifications are DMs now', lines, avatar), 'the move to DM notifications');
   }

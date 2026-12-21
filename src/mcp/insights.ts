@@ -11,6 +11,7 @@ import { getWikiIndex } from '../wiki/index.js';
 import { api } from '../warframe/fetch.js';
 import { screenshotQueue } from '../queue.js';
 import { worldStateInfo } from '../warframe/worldstate.js';
+import { platform } from '../platform.js';
 import { settingStates } from '../runtime-config.js';
 import { jobs } from '../jobs.js';
 import { emojiStatus } from '../discord/app-emojis.js';
@@ -127,7 +128,7 @@ export function registerInsightTools(server: McpServer, ctx: AppContext): void {
     {
       title: 'Bot health',
       description:
-        'One-call health check: uptime, Discord connection, last start/stop reports, the Warframe API pacing state, which screenshot-reading models are configured (and whether the local one is currently being skipped after a failure), the wiki index size, every background job (runs, failures, last error, next run), each World State board (channel, last action or error, biggest message against the limits, pings), the custom emojis in use and which icons fall back to Unicode, how many questions were answered in the last 24 hours by source, every bot setting and every Config page value that differs from its default.',
+        `One-call health check: uptime, ${platform().name} connection, last start/stop reports, the Warframe API pacing state, which screenshot-reading models are configured (and whether the local one is currently being skipped after a failure), the wiki index size, every background job (runs, failures, last error, next run), each World State board (channel, last action or error, biggest message against the limits, pings), the custom emojis in use and which icons fall back to Unicode, how many questions were answered in the last 24 hours by source, every bot setting and every Config page value that differs from its default.`,
       annotations: READ_ONLY,
     },
     tool(async () => {
@@ -137,7 +138,7 @@ export function registerInsightTools(server: McpServer, ctx: AppContext): void {
       const s = store.getSettings(guildId);
       return {
         uptimeSeconds: Math.floor(process.uptime()),
-        discord: { ready: client.isReady(), pingMs: client.isReady() ? client.ws.ping : null, memberCount: guild?.memberCount ?? null },
+        [platform().id]: { ready: client.isReady(), pingMs: client.isReady() ? client.ws.ping : null, memberCount: guild?.memberCount ?? null },
         lifecycle: {
           state: store.getMeta('lifecycle_state'),
           startedAt: iso(Number(store.getMeta('lifecycle_started_at')) || null),

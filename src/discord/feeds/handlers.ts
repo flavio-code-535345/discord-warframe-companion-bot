@@ -9,6 +9,7 @@ import {
 } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { UserError } from '../../errors.js';
+import { control, dmSetting, onFluxer } from '../../platform.js';
 import { MAX_TRACKERS_PER_USER, describeTracker, parseSpec } from '../../trackers.js';
 import { lastArbitrations } from '../../warframe/arbitrations.js';
 import { getWorldState } from '../../warframe/worldstate.js';
@@ -30,7 +31,7 @@ import { FEED_IDS } from './types.js';
  */
 
 const V2_EPHEMERAL = MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral;
-const DM_HINT = '-# Ordis sends these as DMs: keep **Privacy Settings → Direct Messages** on for this server.';
+const dmHint = () => `-# Ordis sends these as DMs: keep **${dmSetting()}** on for this server.`;
 
 /** The ephemeral list of someone's notifications, with a menu to remove them. */
 export function mineMessage(ctx: AppContext, userId: string, note?: string): ContainerBuilder {
@@ -57,7 +58,7 @@ export function mineMessage(ctx: AppContext, userId: string, note?: string): Con
     list || 'None yet. Pick something in a **DM me when…** menu in the World State channels, or use `/track`.',
     menu ? DIVIDER : null,
     menu,
-    DM_HINT,
+    dmHint(),
   ]);
 }
 
@@ -66,7 +67,8 @@ export function mineMessage(ctx: AppContext, userId: string, note?: string): Con
  * the message is edited, and picking the same entry again would then do nothing. The answer itself follows privately.
  */
 async function resetBoardMenu(interaction: StringSelectMenuInteraction): Promise<void> {
-  const components = shownComponents(interaction.message.id);
+  // On Fluxer the choice is made in a private list, and the board stands as it was.
+  const components = onFluxer() ? null : shownComponents(interaction.message.id);
   if (components) await interaction.update({ components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
   else await interaction.deferUpdate();
 }
@@ -86,7 +88,7 @@ export async function handleFeedButton(interaction: ButtonInteraction, ctx: AppC
   }
   // The Arbitration "Squad up" was removed at the owner's request (2026-11-16); board messages and /now cards from before may still carry it.
   if (action === 'squad') throw new UserError('The **Squad up** button was removed: start a squad with `/lfg` in the server.');
-  throw new UserError('That button is no longer supported.');
+  throw new UserError(`That ${control()} is no longer supported.`);
 }
 
 export async function handleFeedSelect(interaction: StringSelectMenuInteraction, ctx: AppContext): Promise<void> {
