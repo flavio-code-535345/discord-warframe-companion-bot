@@ -205,8 +205,12 @@ function lagOf(ws: WorldState, at: number): number {
   return Number.isFinite(ts) ? Math.max(0, at - ts) : 0;
 }
 
-/** When the answer fetched at `at` should be refreshed. */
-const dueFor = (ws: WorldState, at: number): number => at + (smartPoll ? nextRefreshDelay(ws, at, { minMs: ttlMs, maxMs: maxPollMs }) : ttlMs);
+/**
+ * When the answer fetched at `at` should be refreshed. While the source itself is behind, its old data can't say when it recovers, so
+ * smart polling asks again after the normal interval instead of waiting for a rollover or the cap.
+ */
+const dueFor = (ws: WorldState, at: number): number =>
+  at + (smartPoll && lagOf(ws, at) <= SOURCE_LAG_MS ? nextRefreshDelay(ws, at, { minMs: ttlMs, maxMs: maxPollMs }) : ttlMs);
 
 function record(call: LastCall): void {
   lastCall = call;

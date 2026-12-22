@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { Store } from '../src/db.js';
 import { api } from '../src/warframe/fetch.js';
@@ -47,14 +50,18 @@ describe('nextRefreshDelay', () => {
 describe('smart polling', () => {
   const realFetch = globalThis.fetch;
   let calls = 0;
+  /** How old the source's own data is when it is asked (ms); null: it doesn't say. */
+  let behind: number | null = null;
   beforeEach(() => {
     calls = 0;
+    behind = null;
     api.reset();
     api.configure({ limits: { minIntervalMs: 0 } });
     mock.timers.enable({ apis: ['Date'], now: T0 });
     globalThis.fetch = (async () => {
       calls++;
-      return new Response(JSON.stringify(world({ alerts: [{ expiry: at(Date.now() - T0 + 25 * MIN) }] })), { status: 200 });
+      const timestamp = behind === null ? {} : { timestamp: at(Date.now() - T0 - behind) };
+      return new Response(JSON.stringify(world({ ...timestamp, alerts: [{ expiry: at(Date.now() - T0 + 25 * MIN) }] })), { status: 200 });
     }) as typeof fetch;
   });
   afterEach(() => {
@@ -77,6 +84,43 @@ describe('smart polling', () => {
     mock.timers.tick(11 * MIN);
     await getWorldState();
     assert.equal(calls, 2, 'the alert has ended, so it refreshes');
+  });
+
+  it('asks again after the poll interval while the source itself is behind, and plans ahead again once it is not', async () => {
+    start(true);
+    behind = 101 * MIN;
+    await getWorldState();
+    assert.equal(worldStateInfo().nextCallAt, T0 + 10 * MIN);
+    mock.timers.tick(9 * MIN);
+    await getWorldState();
+    assert.equal(calls, 1, 'never sooner than the poll interval');
+    mock.timers.tick(1 * MIN);
+    behind = 5 * MIN;
+    await getWorldState();
+    assert.equal(calls, 2);
+    assert.equal(worldStateInfo().nextCallAt, T0 + 10 * MIN + 25 * MIN + 20_000, 'a few minutes are normal');
+  });
+
+  it('notices a source that hangs: it answers "unchanged" while its data gets older', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ordis-worldstate-'));
+    const answer = JSON.stringify(world({ timestamp: at(0), sortie: { expiry: at(5 * 3_600_000) } }));
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      calls++;
+      if (new Headers(init?.headers).get('if-none-match') === '"same"') return new Response(null, { status: 304 });
+      return new Response(answer, { status: 200, headers: { etag: '"same"' } });
+    }) as typeof fetch;
+    try {
+      configureWorldState({ enabled: true, intervalSeconds: 600, smartPoll: true, maxPollMinutes: 30, url: `http://relay.test/hangs/${Math.random()}`, store: new Store(':memory:'), cacheFile: join(dir, 'worldstate.cache') });
+      await getWorldState();
+      assert.equal(worldStateInfo().nextCallAt, T0 + 30 * MIN, 'fresh, and nothing changes before the cap');
+      mock.timers.tick(30 * MIN);
+      await getWorldState();
+      assert.equal(calls, 2);
+      assert.match(worldStateInfo().lastDetail ?? '', /304/);
+      assert.equal(worldStateInfo().nextCallAt, T0 + 40 * MIN, 'the same data, 30 minutes old by now');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('is the old fixed timer when switched off', async () => {
