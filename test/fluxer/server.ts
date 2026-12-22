@@ -262,6 +262,9 @@ export interface ServerOptions {
   invited?: boolean;
 }
 
+/** What Fluxer gives every new community; all but the last can't be switched off by its staff. */
+export const COMMUNITY_FEATURES = ['ANIMATED_ICON', 'ANIMATED_BANNER', 'BANNER', 'INVITE_SPLASH', 'VISITS_ENABLED'];
+
 /** Some of Fluxer's limits as its admin API describes them (fluxer-constants' LimitConfigMetadata): real names, labels, units and ranges. */
 const LIMIT_METADATA: Record<string, Json> = {
   max_attachments_per_message: { key: 'max_attachments_per_message', label: 'Max Attachments per Message', description: 'Maximum number of attachments per message.', category: 'files', scope: 'both', isToggle: false, unit: 'count' },
@@ -343,7 +346,7 @@ export class FluxerServer {
   constructor(options: ServerOptions = {}) {
     this.guild = {
       id: this.guildId, name: 'The Rats Den 69', icon: null, banner: null, banner_width: null, banner_height: null, splash: null, splash_width: null, splash_height: null, splash_card_alignment: 0, embed_splash: null, embed_splash_width: null, embed_splash_height: null,
-      vanity_url_code: null, owner_id: '', system_channel_id: null, system_channel_flags: 0, rules_channel_id: null, afk_channel_id: null, afk_timeout: 300, max_stage_video_channel_users: 300, features: [], badge_ids: [], verification_level: 1, mfa_level: 0, nsfw_level: 0, nsfw: false,
+      vanity_url_code: null, owner_id: '', system_channel_id: null, system_channel_flags: 0, rules_channel_id: null, afk_channel_id: null, afk_timeout: 300, max_stage_video_channel_users: 300, features: [...COMMUNITY_FEATURES], badge_ids: [], verification_level: 1, mfa_level: 0, nsfw_level: 0, nsfw: false,
       content_warning_level: 0, content_warning_text: null, explicit_content_filter: 0, default_message_notifications: 1, disabled_operations: 0, message_history_cutoff: null, self_assignable_role_sections: [],
     };
     this.addRole('@everyone', { id: this.guildId, position: 0, permissions: MEMBER_PERMISSIONS });
@@ -439,12 +442,12 @@ export class FluxerServer {
     return user;
   }
 
-  /** The owner reports a message `about` wrote in a channel. */
+  /** The owner reports a message `about` wrote in a channel (status 0: waiting, 1: resolved; type 0: about a message). */
   addReport(about: User, channel: Channel, extra: Json = {}): Json {
     const tag = (u: User) => `${u.username}#${u.discriminator}`;
     const report: Json = {
       report_id: id(), reporter_id: this.owner.id, reporter_tag: tag(this.owner), reporter_username: this.owner.username, reporter_global_name: null, reporter_discriminator: this.owner.discriminator,
-      reporter_email: 'kira@mail.example', reporter_full_legal_name: 'Kira Example', reporter_country_of_residence: 'DE', reported_at: iso(), status: 'pending', report_type: 'message',
+      reporter_email: 'kira@mail.example', reporter_full_legal_name: 'Kira Example', reporter_country_of_residence: 'DE', reported_at: iso(), status: 0, report_type: 0,
       category: 'spam', additional_info: 'Posts the same link in every channel', reported_user_id: about.id, reported_user_tag: tag(about), reported_user_username: about.username,
       reported_user_global_name: about.global_name, reported_user_discriminator: about.discriminator, reported_user_avatar_hash: null, reported_guild_id: this.guildId,
       reported_guild_name: this.guild.name, reported_guild_icon_hash: null, reported_message_id: id(), reported_channel_id: channel.id, reported_channel_name: channel.name ?? null,
@@ -1049,6 +1052,11 @@ export class FluxerServer {
       if (!sent || typeof sent !== 'object' || !Array.isArray(sent.rules)) throw badForm('limit_config.rules', 'INVALID_FORMAT', 'Expected an array');
       sent.rules.forEach((rule: Json, i: number) => {
         if (typeof rule?.id !== 'string' || !rule.id) throw badForm(`limit_config.rules.${i}.id`, 'INVALID_FORMAT', 'Expected a rule identifier');
+        for (const [name, value] of Object.entries((rule.filters ?? {}) as Json)) {
+          if ((name !== 'traits' && name !== 'guildFeatures') || !Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
+            throw badForm(`limit_config.rules.${i}.filters.${name}`, 'INVALID_FORMAT', 'Expected a list of traits or community features');
+          }
+        }
         for (const [key, value] of Object.entries((rule.limits ?? {}) as Json)) {
           const meta = LIMIT_METADATA[key];
           const where = `limit_config.rules.${i}.limits.${key}`;
@@ -1116,7 +1124,7 @@ export class FluxerServer {
       const limit = Number(c.query.limit ?? 50);
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw badForm('limit', 'VALUE_MUST_BE_INTEGER_IN_RANGE', 'Must be a whole number from 1 to 200');
       const order = c.query.sort_order === 'asc' ? 1 : -1;
-      const matching = a.reports.filter((r) => !status || r.status === status).sort((x, y) => order * (Date.parse(x.reported_at) - Date.parse(y.reported_at)));
+      const matching = a.reports.filter((r) => !status || r.status === (status === 'resolved' ? 1 : 0)).sort((x, y) => order * (Date.parse(x.reported_at) - Date.parse(y.reported_at)));
       return { reports: matching.slice(0, limit), total: matching.length, offset: 0, limit };
     });
     admin('PATCH', '/admin/reports/:report_id', 'report:resolve', (c) => {
@@ -1129,7 +1137,7 @@ export class FluxerServer {
       if (b.resolution === 'actioned' && (!b.outcome || ['no_violation', 'support_offered'].includes(b.outcome))) throw badForm('outcome', 'INVALID_FORMAT', 'An actioned report needs what was done');
       if ((b.resolution === 'duplicate') !== (b.duplicate_of !== undefined)) throw badForm('duplicate_of', 'INVALID_FORMAT', 'Only and always with duplicate');
       Object.assign(report, {
-        status: 'resolved', resolved_at: iso(), resolved_by_admin_id: this.owner.id, public_comment: b.public_comment ?? null,
+        status: 1, resolved_at: iso(), resolved_by_admin_id: this.owner.id, public_comment: b.public_comment ?? null,
         reporter_outcome: b.outcome ?? (b.resolution === 'no_violation' ? 'no_violation' : null),
       });
       return { report_id: report.report_id, status: report.status, resolved_at: report.resolved_at, public_comment: report.public_comment };

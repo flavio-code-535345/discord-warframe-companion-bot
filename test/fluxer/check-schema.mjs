@@ -10,7 +10,8 @@
 //
 // It names routes Fluxer doesn't have, bodies and queries it would refuse, fields it ignores without a word ("IGNORED BY FLUXER"), and
 // simulated answers that are not shaped like the real ones ("ANSWER"). With "routes" it also lists how often each route was used.
-// The admin API (src/fluxer/admin.ts) is not in that document, so its requests are only counted: those routes were read in Fluxer's source.
+// The admin API (src/fluxer/admin.ts) has a document of its own, fluxer_admin/openapi-admin.json in the same repository: run step 3 again
+// with that one. Each document checks its own requests and counts the others. Add ?ref=<tag> to an address for the version an instance runs.
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -20,7 +21,24 @@ if (!documentFile || !logFile) {
   console.error('usage: node test/fluxer/check-schema.mjs <openapi.json> <requests.jsonl> [routes]');
   process.exit(2);
 }
-const doc = JSON.parse(readFileSync(documentFile, 'utf8'));
+/** The admin API's document is OpenAPI 3.0, with `nullable: true` for "or null" and `exclusiveMinimum: true` beside a minimum; ajv reads the newer form. */
+const newer = (s) => {
+  if (Array.isArray(s)) return s.map(newer);
+  if (s === null || typeof s !== 'object') return s;
+  const out = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, newer(v)]));
+  for (const [flag, bound] of [['exclusiveMinimum', 'minimum'], ['exclusiveMaximum', 'maximum']]) {
+    if (typeof out[flag] !== 'boolean') continue;
+    const excluded = out[flag];
+    delete out[flag];
+    if (!excluded) continue;
+    out[flag] = out[bound];
+    delete out[bound];
+  }
+  if (typeof out.nullable !== 'boolean') return out;
+  const { nullable, ...rest } = out;
+  return nullable ? { anyOf: [rest, { type: 'null' }] } : rest;
+};
+const doc = newer(JSON.parse(readFileSync(documentFile, 'utf8')));
 
 const validator = (options) => {
   const ajv = new Ajv({ strict: false, allErrors: true, logger: false, ...options });
@@ -84,8 +102,9 @@ const errorsOf = (v) =>
     .map((e) => `${e.instancePath || '/'} ${e.message}${e.params?.allowedValues ? ` ${JSON.stringify(e.params.allowedValues).slice(0, 80)}` : ''}`)
     .join('; ') || (v.errors ?? []).map((e) => `${e.instancePath} ${e.message}`).join('; ');
 
+const adminDocument = Object.keys(doc.paths).some((p) => p.startsWith('/admin/'));
 let count = 0;
-let admin = 0;
+let others = 0;
 for (const line of readFileSync(logFile, 'utf8').split('\n')) {
   let r;
   try {
@@ -94,8 +113,8 @@ for (const line of readFileSync(logFile, 'utf8').split('\n')) {
     continue;
   }
   count++;
-  if (r.path.startsWith('/admin/')) {
-    admin++;
+  if (r.path.startsWith('/admin/') !== adminDocument) {
+    others++;
     continue;
   }
   const method = r.method.toLowerCase();
@@ -151,7 +170,7 @@ for (const line of readFileSync(logFile, 'utf8').split('\n')) {
   } else if (r.status < 400 && Boolean(schema) !== (r.answer !== null)) note('ANSWER', where, `${schema ? 'should have' : 'should not have'} a body`);
 }
 
-console.log(`${count} requests, ${used.size} routes${admin ? `; ${admin} to the admin API, which the document leaves out` : ''}`);
+console.log(`${count} requests, ${used.size} routes${others ? `; ${others} to the ${adminDocument ? 'public' : 'admin'} API, which has a document of its own` : ''}`);
 if (listRoutes) {
   for (const [route, u] of [...used].sort()) {
     const refused = u.refused.size ? ` (refused: ${[...u.refused].map(([what, n]) => `${what} ×${n}`).join(', ')})` : '';

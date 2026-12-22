@@ -201,16 +201,62 @@ describe('the MCP tools for the Fluxer instance itself', () => {
       assert.equal(changed.created, undefined);
       assert.equal(server.admin.limits.rules.find((r) => r.id === 'admins')!.limits.max_attachments_per_message, 5);
       const one = { max_attachments_per_message: 1 };
-      assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'admins', traits: ['vip'], changes: one, confirm: true }), /The rule admins is already there, for the traits community_admin: leave traits out/);
+      assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'admins', traits: ['vip'], changes: one, confirm: true }), /The rule admins is already there, for the traits community_admin: leave traits and community_features out/);
       assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'paid', traits: ['premium'], changes: one, confirm: true }), /drops a rule for the trait premium/);
       assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'Big Ones', traits: ['vip'], changes: one, confirm: true }), /A new rule needs a name of lowercase letters/);
       assert.match(
         await mcp.refuse('update_fluxer_limits', { rule: 'vips', changes: one, confirm: true }),
-        /No rule is called vips\. There are: default, admins\. To add a rule for the people with a trait, give traits as well\./,
+        /No rule is called vips\. There are: default, admins\. To add one, say whom it is for: traits \(people who have them\) or community_features/,
       );
     } finally {
       server.admin.limits.rules = server.admin.limits.rules.filter((r) => r.id !== 'admins');
       server.admin.limits.traitDefinitions = [];
+    }
+  });
+
+  it('add a rule that counts inside the community only, and name in it what the default rule holds lower', async () => {
+    const kept = structuredClone(server.admin.limits.rules);
+    const guild = ordis.client.guilds.cache.get(server.guildId)!;
+    const files = { max_attachments_per_message: 3, max_attachment_file_size: 8 * MiB };
+    const community = () => server.admin.limits.rules.find((r) => r.id === 'community');
+    try {
+      await mcp.call('update_fluxer_limits', { changes: { max_attachments_per_message: 0, max_attachment_file_size: 0, max_message_length: 2000 }, confirm: true });
+      const added = await mcp.call<Json>('update_fluxer_limits', { rule: 'community', community_features: ['BANNER'], changes: files, confirm: true });
+      assert.equal(added.created, true);
+      assert.deepEqual(added.communityFeatures, ['BANNER']);
+      assert.equal(added.traits, undefined);
+      assert.deepEqual(added.changed.max_attachment_file_size.now, { value: 8 * MiB, size: '8 MiB' });
+      // Fluxer's app would take its built-in message length for a rule that leaves it out.
+      assert.deepEqual(added.sameAsDefault, ['max_message_length']);
+      assert.deepEqual(community(), { id: 'community', filters: { guildFeatures: ['BANNER'] }, limits: { max_message_length: 2000, ...files } });
+      assert.deepEqual(server.admin.limits.traitDefinitions, []);
+      assert.equal(server.admin.limits.rules.find((r) => r.id === 'default')!.limits.max_attachments_per_message, 0, 'everywhere else it stays as it was');
+      const read = await mcp.call<Json>('get_fluxer_limits', { keys: ['max_attachments_per_message'] });
+      assert.deepEqual(read.rules.map((r: Json) => [r.id, r.filters, r.limits.max_attachments_per_message.value]), [
+        ['default', undefined, 0],
+        ['community', { guildFeatures: ['BANNER'] }, 3],
+      ]);
+      // Later its limits change without saying again whom it is for.
+      const changed = await mcp.call<Json>('update_fluxer_limits', { rule: 'community', changes: { max_attachments_per_message: 1 }, confirm: true });
+      assert.equal(changed.created, undefined);
+      assert.equal(changed.sameAsDefault, undefined);
+      assert.equal(community()!.limits.max_attachments_per_message, 1);
+
+      const sent = adminCalls('PUT').length;
+      assert.match(
+        await mcp.refuse('update_fluxer_limits', { rule: 'community', community_features: ['VERIFIED'], changes: files, confirm: true }),
+        /The rule community is already there, for communities with BANNER: leave traits and community_features out/,
+      );
+      // A rule for a feature the community lacks would never count; STAGE_CHANNELS is only what newer versions tell the apps.
+      guild.features.push('STAGE_CHANNELS' as never);
+      assert.match(
+        await mcp.refuse('update_fluxer_limits', { rule: 'stages', community_features: ['BANNER', 'STAGE_CHANNELS'], changes: files, confirm: true }),
+        /The community doesn't have STAGE_CHANNELS, so the rule would never count\. It has: ANIMATED_ICON, ANIMATED_BANNER, BANNER, INVITE_SPLASH, VISITS_ENABLED\./,
+      );
+      assert.equal(adminCalls('PUT').length, sent);
+    } finally {
+      server.admin.limits.rules = kept;
+      guild.features = guild.features.filter((f) => String(f) !== 'STAGE_CHANNELS');
     }
   });
 
@@ -341,6 +387,7 @@ describe('the MCP tools for the Fluxer instance itself', () => {
       ],
     );
     const [first] = pending.reports;
+    assert.deepEqual([first.status, first.type], ['pending', 'message']);
     assert.deepEqual(first.reported, { user: { id: mia.id, tag: 'mia#0001' }, community: { id: server.guildId, name: server.guild.name }, channel: { id: general.id, name: 'general' }, messageId: newer.reported_message_id });
     assert.equal(first.reporter, 'kira#0001');
     assert.equal(first.details, 'Posts the same link in every channel');
@@ -365,10 +412,10 @@ describe('the MCP tools for the Fluxer instance itself', () => {
     assert.deepEqual((await mcp.call<Json>('list_fluxer_reports')).reports, []);
     const resolved = await mcp.call<Json>('list_fluxer_reports', { status: 'resolved' });
     assert.deepEqual(
-      resolved.reports.map((r: Json) => [r.id, r.outcome, r.publicComment]),
+      resolved.reports.map((r: Json) => [r.id, r.status, r.outcome, r.publicComment]),
       [
-        [newer.report_id, 'removed', 'The posts are gone.'],
-        [older.report_id, null, null],
+        [newer.report_id, 'resolved', 'removed', 'The posts are gone.'],
+        [older.report_id, 'resolved', null, null],
       ],
     );
     assert.match(await mcp.refuse('resolve_fluxer_report', { report_id: '123456789012345678', resolution: 'no_violation' }), /^Fluxer refused this \(HTTP 404, UNKNOWN_REPORT\)/);

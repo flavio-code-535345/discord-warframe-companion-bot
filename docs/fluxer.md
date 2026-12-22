@@ -154,7 +154,22 @@ Fluxer applies a rule for a trait only to raise a limit above the default rule, 
    and himself) and, every 10 minutes after that, to whoever becomes one, and takes it from whoever stops being one. A trait someone was
    given by hand stays.
 3. Only then set both limits to 0 in the rule `default`: everyone else can no longer upload, and Fluxer refuses a file before it is
-   stored. Screenshots for the screenshot roles and the riven channel stop working for members too.
+   stored.
+4. On a Fluxer before version 2026.1218, also set `max_favorite_memes` to 0 in `default`, and to its normal value (500) in `admins`: there
+   a copy of everything a member adds to the saved media is stored, links included, without a look at the two limits above.
+
+Two small things have no limit at all: a shared theme of the app (a text file of up to 8 MiB), and entrance sounds, which only Fluxer's app
+hides when their switch is off, not its server (8 sounds of up to 1 MiB a person).
+
+**Screenshots in some channels anyway.** Without uploads, members can't post screenshots for the screenshot roles and the riven channel. A
+rule for a community feature brings them back, because it counts inside the community and never in direct messages:
+
+1. Take *Attach files* from @everyone, and allow it only in those channels.
+2. Add a rule `community` (`update_fluxer_limits` with `community_features` `["BANNER"]`: Fluxer gives every community this feature, and
+   its staff can't take it away), e.g. `max_attachments_per_message` 3 and `max_attachment_file_size` 8388608 (8 MiB, the largest picture
+   Ordis reads).
+
+Setting both limits to 0 in that rule closes the channels again.
 
 ## How it works for members
 
