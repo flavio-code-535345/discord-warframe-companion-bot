@@ -90,6 +90,14 @@ describe('bot health tool', () => {
     assert.deepEqual(out.crackNow, []);
   });
 
+  it('says which clan card the screenshot roles compare with', async () => {
+    const store = new Store(':memory:');
+    const { call } = setup(store);
+    assert.equal((await call('get_bot_health')).screenshotReaders.referenceClan, null, 'without a reference only the name is checked');
+    store.setSsReference('g', new Uint8Array([1, 2, 3]), 'The Rats Den 69#043');
+    assert.equal((await call('get_bot_health')).screenshotReaders.referenceClan, 'The Rats Den 69#043');
+  });
+
   it('lists the features that lost their channel', async () => {
     const store = new Store(':memory:');
     store.setMeta('settings_lost', JSON.stringify([{ key: 'newsChannelId', name: '#game-news', at: Date.UTC(2026, 10, 13, 9) }]));

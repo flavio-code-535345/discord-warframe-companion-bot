@@ -128,7 +128,7 @@ export function registerInsightTools(server: McpServer, ctx: AppContext): void {
     {
       title: 'Bot health',
       description:
-        `One-call health check: uptime, ${platform().name} connection, last start/stop reports, the Warframe API pacing state, which screenshot-reading models are configured (and whether the local one is currently being skipped after a failure), the wiki index size, every background job (runs, failures, last error, next run), each World State board (channel, last action or error, biggest message against the limits, pings), the custom emojis in use and which icons fall back to Unicode, how many questions were answered in the last 24 hours by source, every bot setting and every Config page value that differs from its default.`,
+        `One-call health check: uptime, ${platform().name} connection, last start/stop reports, the Warframe API pacing state, which screenshot-reading models are configured (and whether the local one is currently being skipped after a failure), the clan card /setup ssroles learned (none: screenshots are checked for the clan's name only, not its emblem), the wiki index size, every background job (runs, failures, last error, next run), each World State board (channel, last action or error, biggest message against the limits, pings), the custom emojis in use and which icons fall back to Unicode, how many questions were answered in the last 24 hours by source, every bot setting and every Config page value that differs from its default.`,
       annotations: READ_ONLY,
     },
     tool(async () => {
@@ -158,6 +158,8 @@ export function registerInsightTools(server: McpServer, ctx: AppContext): void {
           localSkippedAfterFailure: config.LOCAL_AI_URL ? !localAvailable() : null,
           cloudModel: config.FREE_AI_KEY ? config.FREE_AI_MODEL : null,
           cloudDailyLimit: config.FREE_AI_KEY ? config.FREE_AI_DAILY_LIMIT : null,
+          // The clan card /setup ssroles learned from ("Name#043"). Null: no screenshot came with it, so the emblem isn't compared.
+          referenceClan: store.getSsReference(guildId)?.clanText ?? null,
         },
         wikiIndex: wiki && { pages: wiki.pages, chunks: wiki.chunks, refreshedAt: iso(wiki.refreshedAt) },
         // Every background job: how often it ran, whether it is failing and when it runs next.
