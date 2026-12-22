@@ -37,7 +37,7 @@ const NUMBERS: Record<string, number> = {
 export type FluxerError = DiscordAPIError & { fluxerCode: string };
 
 /** The names of a failed form's fields with what is wrong with each: "name: Name is too long". */
-function fieldErrors(raw: unknown): { path: string; code: string; message: string }[] {
+export function fieldErrors(raw: unknown): { path: string; code: string; message: string }[] {
   const errors = (raw as { errors?: unknown } | null)?.errors;
   if (!Array.isArray(errors)) return [];
   return errors

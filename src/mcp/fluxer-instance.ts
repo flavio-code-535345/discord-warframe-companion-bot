@@ -1,0 +1,306 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { AppContext } from '../context.js';
+import { UserError } from '../errors.js';
+import { type AdminPermission, adminRequest } from '../fluxer/admin.js';
+import { platform } from '../platform.js';
+import { READ_ONLY, snowflake, tool } from './util.js';
+
+type Json = Record<string, unknown>;
+
+/** Field names that hold a secret: those are typed into Fluxer's admin panel by the owner, never sent through Ordis. */
+const SECRET = /secret|password|private_key|api_key|(^|_)token$/i;
+/** How large a change may be, and how deep it may go. */
+const MAX_CHANGE_CHARS = 20_000;
+const MAX_DEPTH = 8;
+
+const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v);
+/** A text from Fluxer, or null: cut to a length, so an odd answer can't flood the result. */
+const text = (v: unknown, max = 200): string | null => (typeof v === 'string' && v ? (v.length > max ? `${v.slice(0, max - 1)}…` : v) : null);
+const list = (v: unknown): Json[] => (Array.isArray(v) ? v.filter(isObject) : []);
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+/** name#0042, as Fluxer's app writes a person. */
+const tagOf = (username: unknown, discriminator: unknown): string | null => {
+  const name = text(username, 64);
+  if (!name) return null;
+  const d = Number(discriminator);
+  return Number.isInteger(d) && d >= 0 && d <= 9999 ? `${name}#${String(d).padStart(4, '0')}` : name;
+};
+/** The part of an address after the @: enough to spot a throwaway domain, without the address itself. */
+const emailDomain = (v: unknown): string | null => {
+  const at = typeof v === 'string' ? v.lastIndexOf('@') : -1;
+  return at >= 0 ? text((v as string).slice(at), 100) : null;
+};
+
+/** The leaves of a change with their paths (registration.mode). A list counts as one leaf. */
+function leaves(value: unknown, path: string[] = []): { path: string[]; value: unknown }[] {
+  if (path.length > MAX_DEPTH) throw new UserError('The change is nested too deeply.');
+  if (isObject(value) && Object.keys(value).length > 0) return Object.entries(value).flatMap(([k, v]) => leaves(v, [...path, k]));
+  return [{ path, value }];
+}
+
+/** The value at a path, looked up only in the object's own fields. */
+function at(root: unknown, path: string[]): { found: boolean; value?: unknown } {
+  let here = root;
+  for (const k of path) {
+    if (!isObject(here) || !Object.hasOwn(here, k)) return { found: false };
+    here = here[k];
+  }
+  return { found: true, value: here };
+}
+
+/** The first field of a change that holds a secret, as a path. */
+function secretIn(value: unknown, path: string[] = []): string | null {
+  if (path.length > MAX_DEPTH) return null;
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      const found = secretIn(v, path);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isObject(value)) return null;
+  for (const [k, v] of Object.entries(value)) {
+    if (SECRET.test(k)) return [...path, k].join('.');
+    const found = secretIn(v, [...path, k]);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** A sign-up that waits, without the address or the IP it came from. */
+const signup = (p: Json) => ({
+  userId: text(p.user_id, 32),
+  tag: tagOf(p.username, p.discriminator),
+  displayName: text(p.global_name, 64),
+  emailDomain: emailDomain(p.email),
+  requestedAt: text(p.requested_at, 40),
+  invite: text(p.invite_code, 64),
+  registrationLink: text(p.registration_url_id, 128),
+});
+
+/** A person as the tools show them: who they are and the state of their account, nothing private (no address, birthday, IP or place). */
+const person = (u: Json) => ({
+  id: text(u.id, 32),
+  tag: tagOf(u.username, u.discriminator),
+  displayName: text(u.global_name, 64),
+  bot: u.bot === true,
+  accountTier: typeof u.account_tier === 'string' || typeof u.account_tier === 'number' ? u.account_tier : null,
+  emailVerified: typeof u.email_verified === 'boolean' ? u.email_verified : null,
+  lastActiveAt: text(u.last_active_at, 40),
+  tempBannedUntil: text(u.temp_banned_until, 40),
+  pendingDeletionAt: text(u.pending_deletion_at, 40),
+  traits: Array.isArray(u.traits) ? u.traits.filter((t): t is string => typeof t === 'string').slice(0, 20) : [],
+});
+
+/** A report without what Fluxer keeps about the reporter (address, legal name, country). */
+const report = (r: Json) => ({
+  id: text(r.report_id, 32),
+  reportedAt: text(r.reported_at, 40),
+  status: text(r.status, 20),
+  type: text(r.report_type, 20),
+  category: text(r.category, 64),
+  details: text(r.additional_info, 500),
+  reported: {
+    user: r.reported_user_id ? { id: text(r.reported_user_id, 32), tag: text(r.reported_user_tag, 80) } : null,
+    community: r.reported_guild_id ? { id: text(r.reported_guild_id, 32), name: text(r.reported_guild_name, 100) } : null,
+    channel: r.reported_channel_id ? { id: text(r.reported_channel_id, 32), name: text(r.reported_channel_name, 100) } : null,
+    messageId: text(r.reported_message_id, 32),
+  },
+  reporter: text(r.reporter_tag, 80),
+  resolvedAt: text(r.resolved_at, 40),
+  publicComment: text(r.public_comment, 512),
+  outcome: text(r.reporter_outcome, 40),
+});
+
+/**
+ * Tools for the Fluxer instance itself (its settings, sign-ups, people and reports), through its admin API with the admin key
+ * (src/fluxer/admin.ts). Only on Fluxer; without a key each tool says how to make one.
+ */
+export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext): void {
+  const call = <T>(req: Parameters<typeof adminRequest>[1]) => adminRequest<T>(ctx.config.FLUXER_ADMIN_KEY, req);
+  const needs = (...p: AdminPermission[]) => `Needs the admin key's permission ${p.join(' and ')}.`;
+  const host = () => {
+    try {
+      return new URL(platform().webApp).host;
+    } catch {
+      return platform().webApp;
+    }
+  };
+  const settings = () => call<Json>({ method: 'GET', route: '/admin/instance/config', needs: 'instance:config:view' });
+  /** The parts of the settings that can be changed: the objects (and the notice, which may be null). */
+  const parts = (config: Json) => Object.keys(config).filter((k) => k !== 'warnings' && (isObject(config[k]) || config[k] === null));
+  const waiting = async () =>
+    list((await call<Json>({ method: 'GET', route: '/admin/instance/pending-registrations', needs: 'registration:review' })).pending_registrations);
+
+  server.registerTool(
+    'get_fluxer_instance',
+    {
+      title: 'Fluxer instance settings',
+      description: `The settings of the Fluxer instance itself (${host()}): sign-up mode, single community, direct messages, services, media and the rest, as its admin panel shows them. Secrets show only as *_set. ${needs('instance:config:view')}`,
+      inputSchema: {
+        sections: z.array(z.string().regex(/^[a-z_]{1,40}$/)).max(30).optional().describe('Only these parts, e.g. ["registration", "policy"]; all when left out'),
+      },
+      annotations: READ_ONLY,
+    },
+    tool(async ({ sections }) => {
+      const config = await settings();
+      const names = Object.keys(config).filter((k) => k !== 'warnings');
+      const unknown = (sections ?? []).filter((s) => !Object.hasOwn(config, s) || s === 'warnings');
+      if (unknown.length) throw new UserError(`No such part of the settings: ${unknown.join(', ')}. There are: ${names.join(', ')}.`);
+      const shown = sections?.length ? sections : names;
+      return { instance: host(), sections: names, settings: Object.fromEntries(shown.map((s) => [s, config[s]])) };
+    }),
+  );
+
+  server.registerTool(
+    'update_fluxer_instance',
+    {
+      title: 'Change the Fluxer instance settings',
+      description:
+        `Changes settings of the Fluxer instance itself, for everyone on it. Read them first with get_fluxer_instance and send only what changes, in the same parts and names: {"registration": {"mode": "approval"}}; fields left out stay as they are. Secrets (passwords, client secrets, API keys) are refused: the owner types those into Fluxer's admin panel. Tell the user exactly what will change and get their OK, then call with confirm: true. The answer shows the changed parts as Fluxer now has them, its warnings, and in notReflected any field that does not read back as sent. ${needs('instance:config:view', 'instance:config:update')}`,
+      inputSchema: {
+        changes: z.record(z.string(), z.unknown()).describe('The parts to change, each an object with the fields to set'),
+        confirm: z.literal(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async ({ changes }) => {
+      const names = Object.keys(changes);
+      if (!names.length) throw new UserError('Nothing to change: give at least one part with the fields to set.');
+      if (JSON.stringify(changes).length > MAX_CHANGE_CHARS) throw new UserError('The change is too large: send fewer settings at once.');
+      const secret = secretIn(changes);
+      if (secret) throw new UserError(`${secret} is a secret: the owner sets it in Fluxer's admin panel. Leave it out of the change.`);
+      const all = leaves(changes);
+      const before = await settings();
+      const known = parts(before);
+      const unknown = names.filter((n) => !known.includes(n));
+      if (unknown.length) throw new UserError(`No part of the settings that can be changed is called ${unknown.join(', ')}. There are: ${known.join(', ')}.`);
+      const after = await call<Json>({ method: 'PATCH', route: '/admin/instance/config', body: changes, needs: 'instance:config:update' });
+      const notReflected = all
+        .filter(({ path, value }) => {
+          const now = at(after, path);
+          return !now.found || !isDeepStrictEqual(now.value, value);
+        })
+        .map(({ path }) => path.join('.'));
+      return {
+        changed: names,
+        now: Object.fromEntries(names.map((n) => [n, after[n] ?? null])),
+        warnings: Array.isArray(after.warnings) ? after.warnings.filter((w): w is string => typeof w === 'string').slice(0, 20) : [],
+        ...(notReflected.length
+          ? {
+              notReflected,
+              note: 'These fields do not read back as they were sent: Fluxer may keep them in another form (an empty text as null, a list sorted), or it does not know them and left them out. Check with get_fluxer_instance.',
+            }
+          : {}),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'list_fluxer_signups',
+    {
+      title: 'Sign-ups waiting for approval',
+      description: `The accounts made on the Fluxer instance that wait for an admin to approve them (only when the sign-up mode is "approval"), with the domain of their e-mail address but not the address. ${needs('registration:review')}`,
+      inputSchema: {},
+      annotations: READ_ONLY,
+    },
+    tool(async () => {
+      const shown = (await waiting()).slice(0, 100).map(signup);
+      return shown.length ? { waiting: shown } : { waiting: [], note: 'Nobody waits. Sign-ups wait for approval only while registration.mode is "approval" (get_fluxer_instance).' };
+    }),
+  );
+
+  server.registerTool(
+    'review_fluxer_signup',
+    {
+      title: 'Approve or reject a sign-up',
+      description: `Approves a sign-up that waits on the Fluxer instance (the account may then sign in and joins the community), or rejects it (the account is blocked from signing in: get the user to confirm, then call with confirm: true). Only accounts listed by list_fluxer_signups are accepted. ${needs('registration:review')}`,
+      inputSchema: { user_id: snowflake, decision: z.enum(['approve', 'reject']), confirm: z.boolean().optional() },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async ({ user_id, decision, confirm }) => {
+      if (decision === 'reject' && confirm !== true) throw new UserError('Rejecting blocks that account from signing in: get the user to confirm, then call again with confirm: true.');
+      // Fluxer would decide about any account it is given, also one that signed up long ago: only the ones that wait are let through.
+      if (!(await waiting()).some((p) => p.user_id === user_id)) throw new UserError('No sign-up of that account waits for a decision: list_fluxer_signups shows the ones that do.');
+      const status = decision === 'approve' ? 'approved' : 'rejected';
+      const left = await call<Json>({ method: 'PATCH', route: `/admin/instance/pending-registrations/${user_id}`, body: { status }, needs: 'registration:review' });
+      return { userId: user_id, decision: status, stillWaiting: list(left.pending_registrations).length };
+    }),
+  );
+
+  server.registerTool(
+    'find_fluxer_user',
+    {
+      title: 'Find a person on the Fluxer instance',
+      description: `Looks people up on the Fluxer instance by a name or part of it, a name#1234 tag or a user ID (at most 10): ID, tag, display name, account tier, whether the e-mail address is confirmed, last activity, a temporary ban or a pending deletion. No address, birthday or IP. ${needs('user:lookup')}`,
+      inputSchema: { query: z.string().trim().min(1).max(100).describe('A name (part of it is enough), a name#1234 tag or a user ID') },
+      annotations: READ_ONLY,
+    },
+    tool(async ({ query }) => {
+      if (query.includes('@')) throw new UserError('Look people up by name, name#1234 tag or user ID: Ordis does not search by e-mail address.');
+      const exact = /^\d{15,22}$/.test(query) || /#\d{1,4}$/.test(query);
+      const found = await call<Json | null>({ method: 'GET', route: '/admin/users', query: exact ? { resolve: query, limit: 10 } : { q: query, limit: 10 }, needs: 'user:lookup', missingIsNull: true });
+      const users = list(found?.users).slice(0, 10).map(person);
+      return { total: count(found?.total) ?? users.length, users };
+    }),
+  );
+
+  server.registerTool(
+    'list_fluxer_reports',
+    {
+      title: 'Reports on the Fluxer instance',
+      description: `The reports people sent on the Fluxer instance, newest first: what and who was reported, the category and the reporter's words, without what Fluxer keeps about the reporter. ${needs('report:view')}`,
+      inputSchema: {
+        status: z.enum(['pending', 'resolved']).optional().describe('pending (the default): waiting for a decision; resolved: decided'),
+        limit: z.number().int().min(1).max(50).optional().describe('How many (default 20)'),
+      },
+      annotations: READ_ONLY,
+    },
+    tool(async ({ status, limit }) => {
+      const found = await call<Json>({
+        method: 'GET',
+        route: '/admin/reports',
+        query: { status: status ?? 'pending', limit: limit ?? 20, sort_by: 'reported_at', sort_order: 'desc' },
+        needs: 'report:view',
+      });
+      const reports = list(found.reports).slice(0, limit ?? 20).map(report);
+      return { total: count(found.total) ?? reports.length, reports };
+    }),
+  );
+
+  server.registerTool(
+    'resolve_fluxer_report',
+    {
+      title: 'Resolve a report',
+      description: `Resolves a report on the Fluxer instance. resolution: actioned (needs an outcome: removed, warned, restricted or action_taken), no_violation, or duplicate (needs duplicate_of). The reporter is told in any case; public_comment goes into that notice unless notify_reporter is false. Agree on it with the user first. This only records the decision: removing a message or banning someone is done with the other tools. ${needs('report:resolve')}`,
+      inputSchema: {
+        report_id: snowflake,
+        resolution: z.enum(['actioned', 'no_violation', 'duplicate']),
+        outcome: z.enum(['removed', 'warned', 'restricted', 'action_taken', 'no_violation', 'support_offered']).optional(),
+        public_comment: z.string().max(512).optional(),
+        notify_reporter: z.boolean().optional(),
+        duplicate_of: snowflake.optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async ({ report_id, resolution, outcome, public_comment, notify_reporter, duplicate_of }) => {
+      if (resolution === 'actioned' && (!outcome || outcome === 'no_violation' || outcome === 'support_offered')) {
+        throw new UserError('An actioned report needs the outcome: removed, warned, restricted or action_taken.');
+      }
+      if (resolution === 'duplicate' && !duplicate_of) throw new UserError('A duplicate needs duplicate_of: the report it repeats.');
+      if (resolution !== 'duplicate' && duplicate_of) throw new UserError('duplicate_of only goes with the resolution duplicate.');
+      const body = {
+        status: 'resolved',
+        resolution,
+        ...(outcome ? { outcome } : {}),
+        ...(public_comment !== undefined ? { public_comment } : {}),
+        ...(notify_reporter !== undefined ? { notify_reporter } : {}),
+        ...(duplicate_of ? { duplicate_of } : {}),
+      };
+      const done = await call<Json>({ method: 'PATCH', route: `/admin/reports/${report_id}`, body, needs: 'report:resolve' });
+      return { reportId: text(done.report_id, 32) ?? report_id, status: text(done.status, 20), resolvedAt: text(done.resolved_at, 40), publicComment: text(done.public_comment, 512) };
+    }),
+  );
+}

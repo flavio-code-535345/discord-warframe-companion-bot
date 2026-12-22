@@ -2,14 +2,15 @@
 
 # Cephalon Ordis — The Rats Den 69 clan bot
 
-**Cephalon Ordis** is the Discord companion bot for the Warframe clan **The Rats Den 69**. It keeps a live World State
+**Cephalon Ordis** is the companion bot for the Warframe clan **The Rats Den 69**. It keeps a live World State
 board in each alert channel, answers Warframe questions in chat (from live game data and the wiki, with no AI model and
 nothing to pay), looks up items and what relics are worth, grades rivens from a screenshot, shows market prices, DMs
 members about what they track, runs clan events, LFG squads, giveaways and levels, and serves an **MCP server** so AI
 assistants (Claude Code, Claude Desktop, …) can read Warframe data and manage the clan.
 
-He runs on [Fluxer](https://fluxer.com), the open-source chat app, as well: the same bot and the same commands, typed as
-messages, with reactions where Discord has buttons ([Ordis on Fluxer](#ordis-on-fluxer)).
+Since December 2026 he lives on the clan's own [Fluxer](https://fluxer.com) server, the open-source chat app: the same bot
+and the same commands as on Discord, typed as messages, with reactions where Discord has buttons
+([Ordis on Fluxer](#ordis-on-fluxer)). The program still runs on Discord too (`CHAT_PLATFORM`).
 
 ## Features
 
@@ -329,7 +330,7 @@ you'd rather update with `docker compose pull && docker compose up -d`.
 ### Watching it from outside
 
 The bot's own status reports (`/setup status`) cannot say that the bot is down, because they come from the bot. `GET /health` needs
-no login and answers `{"status":"ok","discord":true}` with HTTP 200 while the bot is connected to Discord, and
+no login and answers `{"status":"ok","discord":true}` with HTTP 200 while the bot is connected (to Discord, or to Fluxer for a bot there: the field keeps its name), and
 `{"status":"starting","discord":false}` with HTTP 503 while it is not, so anything that can fetch an address can watch it. The live
 deployment is watched by a Home Assistant in the same house, set up without a line of YAML:
 
@@ -353,8 +354,8 @@ npm run dev
 
 ## Ordis on Fluxer
 
-[Fluxer](https://fluxer.com) is an open-source chat app much like Discord. Ordis does everything there that he does here:
-it is the same image, started with `CHAT_PLATFORM=fluxer`. Fluxer has no slash commands, buttons, menus, forms or answers
+[Fluxer](https://fluxer.com) is an open-source chat app much like Discord, and the clan's Ordis has lived there since December
+2026. He does everything there that he does on Discord: it is the same image, started with `CHAT_PLATFORM=fluxer`. Fluxer has no slash commands, buttons, menus, forms or answers
 only one person sees, so there:
 
 - commands are written as messages: `/price nova prime set`, and `!price …` or `@Cephalon Ordis /price …` work too.
@@ -426,16 +427,17 @@ Cloudflare Access if your event titles are private.
 | --- | --- |
 | `get_worldstate`, `get_fissures`, `lookup_item`, `price_check`, `relic_values`, `search_drops`, `search_wiki`, `search_web` | Warframe data (read-only; `search_web` needs a SearXNG) |
 | `grade_riven`, `find_rivens`, `riven_top_rolls`, `riven_status`, `riven_table_check` | Rivens (read-only) |
-| `get_clan_overview`, `list_clan_members`, `list_channels_and_roles`, `get_server_structure`, `read_messages`, `list_events`, `list_self_roles`, `list_activities`, `list_inactive_members`, `list_member_levels`, `list_backups` | Clan & Discord info (read-only) |
+| `get_clan_overview`, `list_clan_members`, `list_channels_and_roles`, `get_server_structure`, `read_messages`, `list_events`, `list_self_roles`, `list_activities`, `list_inactive_members`, `list_member_levels`, `list_backups` | Clan & server info (read-only) |
 | `get_bot_health`, `get_ai_log`, `test_answer` | Ordis's health and answers (read-only) |
-| `create_event`, `cancel_event`, `set_event_repeat`, `send_announcement`, `post_message`, `edit_message`, `delete_message`, `clear_messages`, `post_roles_panel`, `send_weekly_now`, `test_welcome` | Post to Discord |
+| `create_event`, `cancel_event`, `set_event_repeat`, `send_announcement`, `post_message`, `edit_message`, `delete_message`, `clear_messages`, `post_roles_panel`, `send_weekly_now`, `test_welcome` | Post to the server |
 | `register_member`, `remove_member`, `set_member_level`, `set_self_role`, `set_activity`, `remove_activity`, `update_bot_settings` | Clan roster and settings |
 | `create_category`, `create_channel`, `edit_channel`, `set_channel_permissions`, `archive_channel`, `create_role`, `edit_role`, `delete_role`, `edit_server`, `create_backup` | Server admin (channels are archived, never deleted) |
 | `update_bot`, `restart_bot` | Pull a new image now, or restart |
+| `get_fluxer_instance`, `update_fluxer_instance`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports`, `resolve_fluxer_report` | Only on Fluxer, with `FLUXER_ADMIN_KEY`: the instance itself (settings, sign-ups, people, reports; `docs/fluxer.md`) |
 
-**Claude Code** — this repo ships a project `.mcp.json`. Export the token before starting Claude Code. With the
-Docker stack, also export the public URL `https://<BOT_DOMAIN>/mcp`, since the default is
-`http://localhost:3000/mcp`. Then approve the `cephalon-ordis` server when prompted:
+**Claude Code** — this repo ships a project `.mcp.json`, which points at the clan's live bot. Export the token before
+starting Claude Code, and for a bot of your own also its public URL `https://<BOT_DOMAIN>/mcp`. Then approve the
+`cephalon-ordis` server when prompted:
 
 ```bash
 export RATS_DEN_MCP_TOKEN=<your MCP_AUTH_TOKEN>
@@ -451,7 +453,7 @@ Or add it to any project/user scope by hand:
 claude mcp add --transport http cephalon-ordis https://bot.example.com/mcp --header "Authorization: Bearer <token>"
 ```
 
-A bot on Fluxer has an MCP server of its own, with the same tools for its community:
+A second bot, say one on Fluxer beside one on Discord, has an MCP server of its own, with the same tools for its server:
 
 ```bash
 claude mcp add --transport http --scope user cephalon-ordis-fluxer https://fluxer-bot.example.com/mcp --header "Authorization: Bearer <its token>"

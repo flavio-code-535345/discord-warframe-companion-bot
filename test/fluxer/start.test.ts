@@ -3,7 +3,9 @@ import { afterEach, describe, it, mock } from 'node:test';
 import { Store } from '../../src/db.js';
 import { discoverFluxer } from '../../src/fluxer/discovery.js';
 import { INVITE_PERMISSIONS } from '../../src/fluxer/invite.js';
+import { jobs, registerJobs } from '../../src/jobs.js';
 import { claimData } from '../../src/platform.js';
+import type { RivenCrawler } from '../../src/rivens/crawler.js';
 import { type Ordis, answerTo, settled, startOrdis, textOf, written } from './ordis.js';
 import { FluxerServer, until } from './server.js';
 
@@ -45,10 +47,24 @@ describe('connecting to Fluxer', () => {
     assert.deepEqual(Object.fromEntries(link.searchParams), { client_id: server.bot.id, scope: 'bot', permissions: INVITE_PERMISSIONS.reduce((all, p) => all | p, 0n).toString(), guild_id: server.guildId });
     mock.restoreAll();
 
+    // Until somebody invites him, the jobs that work on the server wait instead of failing every round.
+    registerJobs(ordis.ctx, { rivenCrawler: { intervalMs: 60_000, tick: async () => {} } as unknown as RivenCrawler, wikiCrawler: null, fluxer: ordis.fluxer });
+    const run = async (...names: string[]) => {
+      for (const name of names) await jobs.runNow(name);
+    };
+    const asked = server.requests.length;
+    await run(...jobs.stats().map((j) => j.name).filter((name) => !['db-copy', 'vault-watch'].includes(name)));
+    assert.deepEqual(jobs.stats().filter((j) => j.failures).map((j) => `${j.name}: ${j.lastError}`), []);
+    assert.deepEqual(server.requests.slice(asked).filter((r) => r.path.startsWith(`/guilds/${server.guildId}`)).map((r) => `${r.method} ${r.path}`), []);
+
     const general = server.addChannel('general');
     server.invite();
     await settled(server, ordis.client);
     assert.equal(server.members.get(server.bot.id)!.nick, 'Cephalon Ordis');
+    // Then they work, without a restart.
+    await run('backups', 'squad-voice');
+    assert.equal(ordis.ctx.store.listBackups(server.guildId).length, 1);
+    assert.deepEqual(jobs.stats().filter((j) => j.failures).map((j) => `${j.name}: ${j.lastError}`), []);
     const answer = await answerTo(server, server.owner, () => server.say(server.owner, general, '/help'));
     assert.match(textOf(answer), /Cephalon Ordis/);
   });

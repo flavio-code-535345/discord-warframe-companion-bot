@@ -63,6 +63,8 @@ test('MCP lists tools and serves clan data', async () => {
   for (const expected of ['get_worldstate', 'get_fissures', 'price_check', 'search_drops', 'lookup_item', 'search_wiki', 'create_event', 'send_announcement', 'list_events']) {
     assert.ok(names.includes(expected), `missing tool ${expected}`);
   }
+  // The tools for a Fluxer instance exist only on Fluxer.
+  assert.deepEqual(names.filter((n) => n.includes('_fluxer_')), []);
 
   store.createEvent({ guildId: GUILD, title: 'Eidolon hunt', description: null, startsAt: Date.now() + 3_600_000, createdBy: 'u1' });
   const result = await client.callTool({ name: 'list_events', arguments: {} });

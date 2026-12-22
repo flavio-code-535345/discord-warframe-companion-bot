@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { PLATFORMS } from '../discord/commands/clan.js';
 import { FEEDS } from '../discord/feeds/index.js';
-import { control, linkTo, messageLink, platform } from '../platform.js';
+import { control, linkTo, messageLink, onFluxer, platform } from '../platform.js';
 import { UserError, cancelClanEvent, createClanEvent, postAnnouncement, repeatText, setClanEventRepeat } from '../services/clan.js';
 import { parseEnd, parseWhen } from '../time.js';
 import { searchDrops } from '../warframe/drops.js';
@@ -16,6 +16,7 @@ import { FISSURE_TIERS, filterFissures, getWorldState } from '../warframe/worlds
 import { webSearch } from '../warframe/websearch.js';
 import { registerAdminTools } from './admin.js';
 import { registerCommunityTools } from './community.js';
+import { registerFluxerInstanceTools } from './fluxer-instance.js';
 import { registerInsightTools } from './insights.js';
 import { registerRivenTools } from './rivens.js';
 import { READ_ONLY, snowflake, tool } from './util.js';
@@ -41,7 +42,11 @@ export function createMcpServer(ctx: AppContext): McpServer {
         'Use the get_* tools for live Warframe data and clan info. Tools that post in the server ' +
         '(send_announcement, create_event) are visible to the whole clan: confirm wording with the user first. ' +
         'Call list_channels_and_roles to find channel and role IDs. Server admin tools (create/edit channels and roles) ' +
-        'change the real server: show the user the plan and get approval before using them.',
+        'change the real server: show the user the plan and get approval before using them.' +
+        (onFluxer()
+          ? ' The *_fluxer_* tools manage the Fluxer instance itself (its settings, sign-ups, people and reports) with its admin key: ' +
+            'what they change affects everyone on the instance, so get the user\'s OK first.'
+          : ''),
     },
   );
 
@@ -427,6 +432,7 @@ export function createMcpServer(ctx: AppContext): McpServer {
   registerInsightTools(server, ctx);
   registerRivenTools(server, ctx);
   registerCommunityTools(server, ctx);
+  if (onFluxer()) registerFluxerInstanceTools(server, ctx);
 
   return server;
 }

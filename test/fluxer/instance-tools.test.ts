@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { configureWorldState } from '../../src/warframe/worldstate.js';
+import { type McpTools, type Ordis, connectMcp, startOrdis } from './ordis.js';
+import { type Channel, FluxerServer, type User } from './server.js';
+
+/** Every permission the tools use. */
+const ALL = ['instance:config:view', 'instance:config:update', 'registration:review', 'user:lookup', 'report:view', 'report:resolve'];
+const TOOLS = ['get_fluxer_instance', 'update_fluxer_instance', 'list_fluxer_signups', 'review_fluxer_signup', 'find_fluxer_user', 'list_fluxer_reports', 'resolve_fluxer_report'];
+
+type Json = Record<string, any>;
+
+describe('the MCP tools for the Fluxer instance itself', () => {
+  let server: FluxerServer;
+  let ordis: Ordis;
+  let mcp: McpTools;
+  let general: Channel;
+  let mia: User;
+
+  before(async () => {
+    configureWorldState({ enabled: false });
+    server = await FluxerServer.start();
+    general = server.addChannel('general');
+    mia = server.addMember('mia', { user: { global_name: 'Mia' } });
+    // Ordis starts without a key; the connection below gets one with every permission.
+    ordis = await startOrdis(server);
+    mcp = await connectMcp(ordis, { FLUXER_ADMIN_KEY: server.addAdminKey(...ALL) });
+  });
+  after(async () => {
+    await mcp.close();
+    await ordis.stop();
+    await server.close();
+  });
+
+  /** The requests to the admin API that reached the server, of one method. */
+  const adminCalls = (method?: string) => server.requests.filter((r) => r.path.startsWith('/admin/') && (!method || r.method === method));
+
+  it('are listed on Fluxer, and without a key each one says how to make one', async () => {
+    const bare = await connectMcp(ordis);
+    try {
+      assert.match(bare.client.getInstructions() ?? '', /The \*_fluxer_\* tools manage the Fluxer instance itself/);
+      const names = (await bare.client.listTools()).tools.map((t) => t.name);
+      for (const name of TOOLS) assert.ok(names.includes(name), name);
+      const calls: [string, Json][] = [
+        ['get_fluxer_instance', {}],
+        ['update_fluxer_instance', { changes: { registration: { mode: 'approval' } }, confirm: true }],
+        ['list_fluxer_signups', {}],
+        ['review_fluxer_signup', { user_id: mia.id, decision: 'approve' }],
+        ['find_fluxer_user', { query: 'mia' }],
+        ['list_fluxer_reports', {}],
+        ['resolve_fluxer_report', { report_id: '123456789012345678', resolution: 'no_violation' }],
+      ];
+      for (const [name, args] of calls) assert.match(await bare.refuse(name, args), /No admin key is set\. In Fluxer's admin panel, under Admin API Keys, .*FLUXER_ADMIN_KEY/, name);
+      assert.deepEqual(adminCalls(), []);
+    } finally {
+      await bare.close();
+    }
+  });
+
+  it('read the settings, all of them or some parts', async () => {
+    const all = await mcp.call<Json>('get_fluxer_instance');
+    assert.equal(all.instance, 'fluxer.example');
+    assert.deepEqual(all.sections, ['registration', 'policy', 'integrations', 'self_hosted', 'notice']);
+    assert.equal(all.settings.registration.mode, 'open');
+    assert.equal(all.settings.integrations.smtp.password_set, true);
+    const some = await mcp.call<Json>('get_fluxer_instance', { sections: ['policy'] });
+    assert.deepEqual(Object.keys(some.settings), ['policy']);
+    assert.equal(some.settings.policy.single_community_guild_id, server.guildId);
+    assert.match(await mcp.refuse('get_fluxer_instance', { sections: ['registrations'] }), /No such part of the settings: registrations\. There are: registration, policy, integrations, self_hosted, notice\./);
+  });
+
+  it('change settings, and say what Fluxer did with them', async () => {
+    const changes = { registration: { mode: 'approval', pending_approval_message: 'Staff lets you in soon.' } };
+    const changed = await mcp.call<Json>('update_fluxer_instance', { changes, confirm: true });
+    assert.deepEqual(changed.changed, ['registration']);
+    assert.equal(changed.now.registration.mode, 'approval');
+    assert.deepEqual(changed.warnings, []);
+    assert.equal(changed.notReflected, undefined);
+    assert.deepEqual(adminCalls('PATCH').at(-1)!.body, changes, 'only what changes is sent');
+    assert.equal(server.admin.config.registration.mode, 'approval');
+    assert.equal(server.admin.config.registration.admin_registration_urls_enabled, true, 'a field left out stays as it was');
+
+    // An empty text comes back as null, and a field Fluxer doesn't know is dropped without a word: both are pointed out.
+    const odd = await mcp.call<Json>('update_fluxer_instance', { changes: { registration: { pending_approval_message: '' }, policy: { made_up: true } }, confirm: true });
+    assert.deepEqual(odd.notReflected, ['registration.pending_approval_message', 'policy.made_up']);
+    assert.match(odd.note, /another form/);
+
+    const closed = await mcp.call<Json>('update_fluxer_instance', { changes: { registration: { mode: 'closed', admin_registration_urls_enabled: false } }, confirm: true });
+    assert.deepEqual(closed.warnings, ['Nobody can create an account now.']);
+    await mcp.call('update_fluxer_instance', { changes: { registration: { mode: 'approval', admin_registration_urls_enabled: true } }, confirm: true });
+
+    const refused = await mcp.refuse('update_fluxer_instance', { changes: { registration: { mode: 'invite_only' } }, confirm: true });
+    assert.match(refused, /^Fluxer refused this \(HTTP 400, INVALID_FORM_BODY\)/);
+    assert.match(refused, /\nregistration\.mode: Invalid option: expected open, approval or closed/);
+    assert.equal(server.admin.config.registration.mode, 'approval', 'a refused change leaves the settings alone');
+  });
+
+  it('never send a secret, a part that does not exist or a change nobody confirmed', async () => {
+    const sent = adminCalls('PATCH').length;
+    assert.match(await mcp.refuse('update_fluxer_instance', { changes: { integrations: { smtp: { password: 'hunter2' } } }, confirm: true }), /integrations\.smtp\.password is a secret: the owner sets it in Fluxer's admin panel/);
+    assert.match(await mcp.refuse('update_fluxer_instance', { changes: { sso: { providers: [{ client_secret: 'x' }] } }, confirm: true }), /sso\.providers\.client_secret is a secret/);
+    assert.match(await mcp.refuse('update_fluxer_instance', { changes: { registrations: { mode: 'open' } }, confirm: true }), /No part of the settings that can be changed is called registrations\. There are: registration, policy, integrations, notice\./);
+    assert.match(await mcp.refuse('update_fluxer_instance', { changes: { self_hosted: false }, confirm: true }), /is called self_hosted/);
+    assert.match(await mcp.refuse('update_fluxer_instance', { changes: {}, confirm: true }), /Nothing to change/);
+    const unconfirmed = await mcp.client
+      .callTool({ name: 'update_fluxer_instance', arguments: { changes: { registration: { mode: 'open' } } } })
+      .catch((err: Error) => ({ isError: true, content: [{ type: 'text', text: err.message }] }));
+    assert.equal(unconfirmed.isError, true);
+    assert.equal(adminCalls('PATCH').length, sent);
+    assert.equal(server.admin.config.registration.mode, 'approval');
+  });
+
+  it('show the sign-ups that wait without their address, and decide only about those', async () => {
+    assert.deepEqual((await mcp.call<Json>('list_fluxer_signups')).waiting, []);
+    const nyx = server.addSignup('nyx', { global_name: 'Nyx' });
+    const ash = server.addSignup('ash');
+    const listed = await mcp.call<Json>('list_fluxer_signups');
+    assert.deepEqual(
+      listed.waiting.map((s: Json) => [s.userId, s.tag, s.displayName, s.emailDomain]),
+      [
+        [nyx.id, 'nyx#0001', 'Nyx', '@mail.example'],
+        [ash.id, 'ash#0001', null, '@mail.example'],
+      ],
+    );
+    const shown = JSON.stringify(listed);
+    assert.ok(!shown.includes('nyx@') && !shown.includes('203.0.113.7'), shown);
+
+    // Fluxer would decide about any account, also one that signed up long ago: only the ones that wait are let through.
+    assert.match(await mcp.refuse('review_fluxer_signup', { user_id: mia.id, decision: 'approve' }), /No sign-up of that account waits for a decision/);
+    assert.match(await mcp.refuse('review_fluxer_signup', { user_id: ash.id, decision: 'reject' }), /confirm: true/);
+    assert.deepEqual(server.admin.decisions, []);
+
+    assert.deepEqual(await mcp.call('review_fluxer_signup', { user_id: nyx.id, decision: 'approve' }), { userId: nyx.id, decision: 'approved', stillWaiting: 1 });
+    assert.deepEqual(await mcp.call('review_fluxer_signup', { user_id: ash.id, decision: 'reject', confirm: true }), { userId: ash.id, decision: 'rejected', stillWaiting: 0 });
+    assert.deepEqual(server.admin.decisions, [
+      { userId: nyx.id, status: 'approved' },
+      { userId: ash.id, status: 'rejected' },
+    ]);
+    assert.match(await mcp.refuse('review_fluxer_signup', { user_id: nyx.id, decision: 'approve' }), /No sign-up of that account waits/);
+  });
+
+  it('look people up without anything private', async () => {
+    const byName = await mcp.call<Json>('find_fluxer_user', { query: 'Mia' });
+    assert.equal(byName.total, 1);
+    const { lastActiveAt, ...rest } = byName.users[0];
+    assert.match(lastActiveAt, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(rest, { id: mia.id, tag: 'mia#0001', displayName: 'Mia', bot: false, accountTier: 'verified', emailVerified: true, tempBannedUntil: null, pendingDeletionAt: null, traits: [] });
+    const shown = JSON.stringify(byName);
+    for (const kept of ['@mail.example', '2000-02-29', '203.0.113.9', 'Berlin']) assert.ok(!shown.includes(kept), kept);
+
+    // A tag or an ID is looked up exactly.
+    assert.equal((await mcp.call<Json>('find_fluxer_user', { query: 'mia#0001' })).users[0].id, mia.id);
+    assert.equal((await mcp.call<Json>('find_fluxer_user', { query: server.bot.id })).users[0].bot, true);
+    assert.deepEqual(
+      adminCalls('GET')
+        .filter((r) => r.path === '/admin/users')
+        .map((r) => r.query),
+      [
+        { q: 'Mia', limit: '10' },
+        { resolve: 'mia#0001', limit: '10' },
+        { resolve: server.bot.id, limit: '10' },
+      ],
+    );
+    assert.deepEqual(await mcp.call('find_fluxer_user', { query: '123456789012345678' }), { total: 0, users: [] });
+    assert.match(await mcp.refuse('find_fluxer_user', { query: 'mia@mail.example' }), /does not search by e-mail address/);
+  });
+
+  it('read reports without what Fluxer keeps about the reporter, and resolve them', async () => {
+    const older = server.addReport(mia, general, { reported_at: new Date(Date.now() - 3_600_000).toISOString(), category: 'harassment' });
+    const newer = server.addReport(mia, general);
+    const pending = await mcp.call<Json>('list_fluxer_reports');
+    assert.equal(pending.total, 2);
+    assert.deepEqual(
+      pending.reports.map((r: Json) => [r.id, r.category]),
+      [
+        [newer.report_id, 'spam'],
+        [older.report_id, 'harassment'],
+      ],
+    );
+    const [first] = pending.reports;
+    assert.deepEqual(first.reported, { user: { id: mia.id, tag: 'mia#0001' }, community: { id: server.guildId, name: server.guild.name }, channel: { id: general.id, name: 'general' }, messageId: newer.reported_message_id });
+    assert.equal(first.reporter, 'kira#0001');
+    assert.equal(first.details, 'Posts the same link in every channel');
+    const shown = JSON.stringify(pending);
+    for (const kept of ['kira@mail.example', 'Kira Example', 'country']) assert.ok(!shown.includes(kept), kept);
+
+    // Fluxer's rules are checked before anything is sent.
+    assert.match(await mcp.refuse('resolve_fluxer_report', { report_id: newer.report_id, resolution: 'actioned' }), /needs the outcome/);
+    assert.match(await mcp.refuse('resolve_fluxer_report', { report_id: newer.report_id, resolution: 'actioned', outcome: 'no_violation' }), /needs the outcome/);
+    assert.match(await mcp.refuse('resolve_fluxer_report', { report_id: newer.report_id, resolution: 'duplicate' }), /needs duplicate_of/);
+    assert.match(await mcp.refuse('resolve_fluxer_report', { report_id: newer.report_id, resolution: 'no_violation', duplicate_of: older.report_id }), /only goes with the resolution duplicate/);
+    const resolving = () => adminCalls('PATCH').filter((r) => r.path.startsWith('/admin/reports/'));
+    assert.equal(resolving().length, 0);
+
+    const done = await mcp.call<Json>('resolve_fluxer_report', { report_id: newer.report_id, resolution: 'actioned', outcome: 'removed', public_comment: 'The posts are gone.' });
+    assert.equal(done.reportId, newer.report_id);
+    assert.equal(done.status, 'resolved');
+    assert.equal(done.publicComment, 'The posts are gone.');
+    await mcp.call('resolve_fluxer_report', { report_id: older.report_id, resolution: 'duplicate', duplicate_of: newer.report_id, notify_reporter: false });
+    assert.deepEqual(resolving().at(-1)!.body, { status: 'resolved', resolution: 'duplicate', notify_reporter: false, duplicate_of: newer.report_id });
+
+    assert.deepEqual((await mcp.call<Json>('list_fluxer_reports')).reports, []);
+    const resolved = await mcp.call<Json>('list_fluxer_reports', { status: 'resolved' });
+    assert.deepEqual(
+      resolved.reports.map((r: Json) => [r.id, r.outcome, r.publicComment]),
+      [
+        [newer.report_id, 'removed', 'The posts are gone.'],
+        [older.report_id, null, null],
+      ],
+    );
+    assert.match(await mcp.refuse('resolve_fluxer_report', { report_id: '123456789012345678', resolution: 'no_violation' }), /^Fluxer refused this \(HTTP 404, UNKNOWN_REPORT\)/);
+  });
+
+  it('name the permission a key lacks, and say so when Fluxer refuses the key or holds back', async () => {
+    const viewer = await connectMcp(ordis, { FLUXER_ADMIN_KEY: server.addAdminKey('instance:config:view') });
+    try {
+      assert.equal((await viewer.call<Json>('get_fluxer_instance', { sections: ['registration'] })).settings.registration.mode, 'approval');
+      assert.match(
+        await viewer.refuse('update_fluxer_instance', { changes: { registration: { mode: 'open' } }, confirm: true }),
+        /lacks the permission instance:config:update \(to change the instance settings\): tick it for the key under Admin API Keys/,
+      );
+      assert.match(await viewer.refuse('list_fluxer_signups'), /lacks the permission registration:review/);
+      assert.equal(server.admin.config.registration.mode, 'approval');
+    } finally {
+      await viewer.close();
+    }
+    const wrong = await connectMcp(ordis, { FLUXER_ADMIN_KEY: 'fa_not-a-key' });
+    try {
+      assert.match(await wrong.refuse('get_fluxer_instance'), /Fluxer refused the admin key \(FLUXER_ADMIN_KEY\)/);
+    } finally {
+      await wrong.close();
+    }
+    server.troubles.push({ method: 'GET', path: /^\/admin\/reports$/, status: 429, code: 'RATE_LIMITED', times: 1, headers: { 'Retry-After': '7' } });
+    assert.match(await mcp.refuse('list_fluxer_reports'), /holding back admin requests for now: try again in 7 s/);
+    // A refusal that is not about the key's permissions is not passed off as one.
+    server.troubles.push({ method: 'GET', path: /^\/admin\/reports$/, status: 403, code: 'ACCESS_DENIED', times: 1 });
+    const denied = await mcp.refuse('list_fluxer_reports');
+    assert.match(denied, /^Fluxer refused this \(HTTP 403, ACCESS_DENIED\)/);
+    assert.doesNotMatch(denied, /lacks the permission/);
+  });
+});

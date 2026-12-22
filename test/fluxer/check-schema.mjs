@@ -10,6 +10,7 @@
 //
 // It names routes Fluxer doesn't have, bodies and queries it would refuse, fields it ignores without a word ("IGNORED BY FLUXER"), and
 // simulated answers that are not shaped like the real ones ("ANSWER"). With "routes" it also lists how often each route was used.
+// The admin API (src/fluxer/admin.ts) is not in that document, so its requests are only counted: those routes were read in Fluxer's source.
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -84,6 +85,7 @@ const errorsOf = (v) =>
     .join('; ') || (v.errors ?? []).map((e) => `${e.instancePath} ${e.message}`).join('; ');
 
 let count = 0;
+let admin = 0;
 for (const line of readFileSync(logFile, 'utf8').split('\n')) {
   let r;
   try {
@@ -92,6 +94,10 @@ for (const line of readFileSync(logFile, 'utf8').split('\n')) {
     continue;
   }
   count++;
+  if (r.path.startsWith('/admin/')) {
+    admin++;
+    continue;
+  }
   const method = r.method.toLowerCase();
   const route = routes.find((x) => x.ops[method] && x.re.test(r.path));
   if (!route) {
@@ -145,7 +151,7 @@ for (const line of readFileSync(logFile, 'utf8').split('\n')) {
   } else if (r.status < 400 && Boolean(schema) !== (r.answer !== null)) note('ANSWER', where, `${schema ? 'should have' : 'should not have'} a body`);
 }
 
-console.log(`${count} requests, ${used.size} routes`);
+console.log(`${count} requests, ${used.size} routes${admin ? `; ${admin} to the admin API, which the document leaves out` : ''}`);
 if (listRoutes) {
   for (const [route, u] of [...used].sort()) {
     const refused = u.refused.size ? ` (refused: ${[...u.refused].map(([what, n]) => `${what} ×${n}`).join(', ')})` : '';

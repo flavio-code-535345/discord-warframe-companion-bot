@@ -83,7 +83,7 @@ export function settingsHere(): SettingDef[] {
 
 /** Environment variables that stay environment-only, and why (shown on the Config page). */
 export const ENV_ONLY: { names: string[]; why: string }[] = [
-  { names: ['DISCORD_TOKEN', 'FREE_AI_KEY', 'LOCAL_AI_KEY', 'MCP_AUTH_TOKEN', 'WATCHTOWER_TOKEN', 'DISCORD_CLIENT_SECRET'], why: 'Secrets: never stored in the database or shown in the panel.' },
+  { names: ['DISCORD_TOKEN', 'FREE_AI_KEY', 'LOCAL_AI_KEY', 'MCP_AUTH_TOKEN', 'WATCHTOWER_TOKEN', 'DISCORD_CLIENT_SECRET', 'FLUXER_ADMIN_KEY'], why: 'Secrets: never stored in the database or shown in the panel.' },
   { names: ['CHAT_PLATFORM', 'FLUXER_URL', 'DISCORD_GUILD_ID', 'DATA_DIR', 'HTTP_HOST', 'HTTP_PORT'], why: 'Needed before the bot (and its database) can start.' },
   { names: ['PUBLIC_URL', 'PANEL_OWNER_IDS'], why: 'The panel login depends on them; a wrong value here could lock you out.' },
   { names: ['MCP_ALLOWED_HOSTS', 'WATCHTOWER_URL'], why: 'Security and infrastructure switches: deliberately not changeable from a web page.' },

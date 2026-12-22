@@ -30,6 +30,7 @@ services:
       FLUXER_TOKEN: ${FLUXER_TOKEN:-}
       FLUXER_GUILD_ID: ${FLUXER_GUILD_ID:-}
       FLUXER_URL: ${FLUXER_URL:-https://fluxer.app}
+      FLUXER_ADMIN_KEY: ${FLUXER_ADMIN_KEY:-}
       CLAN_NAME: ${CLAN_NAME:-The Rats Den 69}
       BOT_NAME: ${BOT_NAME:-Cephalon Ordis}
       CLAN_TIMEZONE: ${CLAN_TIMEZONE:-Europe/Berlin}

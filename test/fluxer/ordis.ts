@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { type Client, Events } from 'discord.js';
 import { type Config, loadConfig } from '../../src/config.js';
 import type { AppContext } from '../../src/context.js';
@@ -5,6 +9,7 @@ import { Store } from '../../src/db.js';
 import { COMMANDS, attachHandlers, createClient } from '../../src/discord/bot.js';
 import { discoverFluxer, fluxerPlatform } from '../../src/fluxer/discovery.js';
 import { type FluxerBot, connectFluxer, fluxerClientOptions } from '../../src/fluxer/index.js';
+import { startHttpServer } from '../../src/http.js';
 import { attachAuditLogging } from '../../src/logging/service.js';
 import { usePlatform } from '../../src/platform.js';
 import { configureApi } from '../../src/warframe/fetch.js';
@@ -90,3 +95,45 @@ export async function answerTo(server: FluxerServer, where: Channel | User, act:
 /** Everything a message says, embeds included, to look for words in it. */
 export const textOf = (m: Message): string =>
   [m.content, ...m.embeds.flatMap((e) => [e.author?.name, e.title, e.description, ...(e.fields ?? []).flatMap((f: { name: string; value: string }) => [f.name, f.value]), e.footer?.text])].filter(Boolean).join('\n');
+
+const TOKEN = 'a-token-for-the-tests-of-the-mcp-server';
+
+/** A test talking to the bot's MCP server. */
+export interface McpTools {
+  client: McpClient;
+  /** Calls a tool and gives what it answered; an error of the tool fails the test. */
+  call: <T = Record<string, unknown>>(name: string, args?: Record<string, unknown>) => Promise<T>;
+  /** Calls a tool that has to refuse, and gives what it says. */
+  refuse: (name: string, args?: Record<string, unknown>) => Promise<string>;
+  close: () => Promise<void>;
+}
+
+/** The bot's own MCP server, talked to over HTTP like Claude Code does it; `config` changes settings for this connection only (an admin key, say). */
+export async function connectMcp(ordis: Ordis, config: Partial<Config> = {}): Promise<McpTools> {
+  const http = startHttpServer({ ...ordis.ctx, config: { ...ordis.ctx.config, HTTP_PORT: 0, HTTP_HOST: '127.0.0.1', MCP_AUTH_TOKEN: TOKEN, ...config } });
+  await new Promise<void>((resolve) => http.once('listening', resolve));
+  const client = new McpClient({ name: 'test', version: '0.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
+  const run = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    return { failed: result.isError === true, text: (result.content as { text: string }[])[0]!.text };
+  };
+  return {
+    client,
+    call: async <T>(name: string, args?: Record<string, unknown>) => {
+      const { failed, text } = await run(name, args);
+      assert.equal(failed, false, `${name}: ${text}`);
+      return JSON.parse(text) as T;
+    },
+    refuse: async (name, args) => {
+      const { failed, text } = await run(name, args);
+      assert.equal(failed, true, `${name} should refuse, and said ${text}`);
+      return text;
+    },
+    close: async () => {
+      await client.close();
+      http.closeAllConnections();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+    },
+  };
+}

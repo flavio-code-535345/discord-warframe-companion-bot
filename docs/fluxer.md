@@ -3,7 +3,7 @@
 [Fluxer](https://fluxer.com) is an open-source chat app that works much like Discord. Ordis runs there with everything he does on
 Discord: the same commands, World State boards, DMs, squads, moderation, backups, admin panel and MCP server. What Fluxer doesn't have
 (slash commands, buttons, menus, forms, answers only you see, server events) he does with what it has; [the table below](#how-it-works-for-members)
-says how.
+says how. The Rats Den's own Ordis has lived on Fluxer since December 2026.
 
 It is the same program and the same Docker image: `CHAT_PLATFORM` says which service it serves. One running bot serves one server on one
 service. To have Ordis on Discord and on Fluxer, run two containers, each with a data volume of its own.
@@ -37,10 +37,11 @@ You need a Fluxer account with a confirmed email address, and a community you ow
 | `FLUXER_GUILD_ID` | the ID of the community: right-click it → **Copy community ID** |
 | `FLUXER_CLIENT_SECRET` | the client secret (admin panel only) |
 | `PUBLIC_URL` | the address *this* bot is reached at, another one than the Discord bot's (for the admin panel and the example pictures of the screenshot channel) |
-| `PANEL_OWNER_IDS` | your user ID on Fluxer: right-click yourself → **Copy user ID**. It is another one than on Discord |
+| `PANEL_OWNER_IDS` | your user ID on Fluxer: click your name at the bottom left → **Copy user ID**. It is another one than on Discord |
 | `MCP_AUTH_TOKEN` | a new token for this bot's MCP server |
 | `MCP_ALLOWED_HOSTS` | optional: the host name of *this* bot's address. Never the Discord bot's value: with it, this MCP server refuses every request |
 | `FLUXER_URL` | only for a Fluxer you host yourself: its address |
+| `FLUXER_ADMIN_KEY` | optional, only for a Fluxer you host yourself: an admin key, so the MCP server can manage the instance itself (step 5) |
 
 Everything else (`WORLDSTATE_ENABLED`, the clan name and time zone, the screenshot models, …) means the same as for the Discord bot.
 What you set on the Discord bot's **Config** page lives in its own database: set it again on this bot's panel, or as variables here.
@@ -128,6 +129,20 @@ add it beside the Discord one:
 ```bash
 claude mcp add --transport http --scope user cephalon-ordis-fluxer https://<address of this bot>/mcp --header "Authorization: Bearer <its MCP_AUTH_TOKEN>"
 ```
+
+**The instance itself.** On a Fluxer you host yourself, the MCP server can also manage the instance: its settings (sign-ups, the single
+community, direct messages, services), the sign-ups that wait for approval, people and reports. It needs an admin key:
+
+1. In Fluxer's admin panel (`/admin` on your instance's address), open **Admin API Keys** and create a key for Ordis.
+2. Tick `instance:config:view`, `instance:config:update`, `registration:review`, `user:lookup`, `report:view` and `report:resolve`, and
+   nothing else. An expiry date is optional.
+3. Put the key (it starts with `fa_`) into the bot's `FLUXER_ADMIN_KEY` and restart him.
+
+The tools are `get_fluxer_instance`, `update_fluxer_instance`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`,
+`list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
+admin panel yourself), never show an e-mail address, a birthday or an IP, and can't delete or ban anyone. A key can do only what is
+ticked for it, and Fluxer lets no key make keys or hand out rights. Whoever has the bot's `MCP_AUTH_TOKEN` can use these tools, so keep
+that token as safe as the key.
 
 ## How it works for members
 

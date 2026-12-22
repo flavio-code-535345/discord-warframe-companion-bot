@@ -16,6 +16,11 @@ export const EnvSchema = z.object({
   CHAT_PLATFORM: z.enum(['discord', 'fluxer']).default('discord'),
   /** Where the Fluxer instance is found; its `/.well-known/fluxer` page names its API, gateway and picture addresses. */
   FLUXER_URL: httpUrl.default('https://fluxer.app').transform((v) => v.replace(/\/+$/, '')),
+  /**
+   * On Fluxer, an admin key of the instance (`fa_…`, made in its admin panel under Admin API Keys): the MCP tools that manage the instance
+   * itself use it (src/fluxer/admin.ts). Not checked here, so a mistyped key costs those tools and not the start.
+   */
+  FLUXER_ADMIN_KEY: z.string().optional(),
   DISCORD_TOKEN: z.string({ error: 'is required (the bot token)' }),
   DISCORD_GUILD_ID: z.string({ error: 'is required (the ID of the clan server)' }).regex(/^\d+$/, 'must be the numeric ID of the clan server'),
   CLAN_NAME: z.string().default('The Rats Den 69'),

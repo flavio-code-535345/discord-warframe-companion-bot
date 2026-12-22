@@ -260,6 +260,19 @@ export interface ServerOptions {
   invited?: boolean;
 }
 
+/**
+ * What the instance's admin API works on (the one its admin panel uses, reached with an admin key): the keys with their permissions,
+ * the settings, the sign-ups that wait for approval, the decisions about them and the reports. The routes were read in Fluxer's source,
+ * since its public API document leaves them out.
+ */
+export interface AdminState {
+  keys: Map<string, Set<string>>;
+  config: Json;
+  signups: Json[];
+  decisions: { userId: string; status: string }[];
+  reports: Json[];
+}
+
 export class FluxerServer {
   readonly guildId = id();
   readonly users = new Map<string, User>();
@@ -285,6 +298,7 @@ export class FluxerServer {
   /** Answers these requests this much later than what they do can be seen: people read a message before the bot knows it is there. */
   lag: { method: string; path: RegExp; ms: number } | null = null;
   readonly presences: Json[] = [];
+  readonly admin: AdminState;
   guild: Json;
   readonly bot: User;
   readonly owner: User;
@@ -319,8 +333,11 @@ export class FluxerServer {
     this.token = `${this.bot.id}.secret`;
     if (options.invited !== false) this.letIn(options.permissions);
     this.defineRoutes();
+    this.admin = { keys: new Map(), config: this.instanceConfig(), signups: [], decisions: [], reports: [] };
+    this.defineAdminRoutes();
     this.http = createServer((req, res) => void this.answer(req, res));
-    this.ws = new WebSocketServer({ server: this.http });
+    // The gateway sits at a path, as on a self-hosted instance (wss://<host>/gateway): a client that drops the path is refused.
+    this.ws = new WebSocketServer({ server: this.http, path: '/gateway' });
     this.ws.on('connection', (socket, req) => this.connected(socket, req));
   }
 
@@ -360,11 +377,16 @@ export class FluxerServer {
     await new Promise<void>((resolve) => this.http.close(() => resolve()));
   }
 
+  /** Where the gateway is reached. */
+  get gateway(): string {
+    return `${this.url.replace('http', 'ws')}/gateway`;
+  }
+
   /** The instance's own list of addresses, at /.well-known/fluxer. */
   get wellKnown(): Json {
     return {
       api_code_version: 1,
-      endpoints: { api: `${this.url}/api`, api_client: `${this.url}/api`, api_public: `${this.url}/api`, gateway: this.url.replace('http', 'ws'), media: `${this.url}/media`, static_cdn: `${this.url}/static`, webapp: 'https://fluxer.example', invite: 'https://fluxer.example' },
+      endpoints: { api: `${this.url}/api`, api_client: `${this.url}/api`, api_public: `${this.url}/api`, gateway: this.gateway, media: `${this.url}/media`, static_cdn: `${this.url}/static`, webapp: 'https://fluxer.example', invite: 'https://fluxer.example' },
       features: { self_hosted: true },
     };
   }
@@ -375,6 +397,38 @@ export class FluxerServer {
     const user: User = { id: id(), username, discriminator: '0001', global_name: null, avatar: null, avatar_color: null, flags: 0, ...extra };
     this.users.set(user.id, user);
     return user;
+  }
+
+  /** An admin key made in the admin panel, with these permissions. */
+  addAdminKey(...acls: string[]): string {
+    const key = `fa_${id()}`;
+    this.admin.keys.set(key, new Set(acls));
+    return key;
+  }
+
+  /** Somebody signs up while new accounts need approval: the account waits. */
+  addSignup(username: string, extra: Partial<User> = {}): User {
+    const user = this.addUser(username, extra);
+    this.admin.signups.push({
+      user_id: user.id, username: user.username, discriminator: Number(user.discriminator), global_name: user.global_name, email: `${username}@mail.example`, requested_at: iso(),
+      registration_url_id: null, client_ip: '203.0.113.7', invite_code: null,
+    });
+    return user;
+  }
+
+  /** The owner reports a message `about` wrote in a channel. */
+  addReport(about: User, channel: Channel, extra: Json = {}): Json {
+    const tag = (u: User) => `${u.username}#${u.discriminator}`;
+    const report: Json = {
+      report_id: id(), reporter_id: this.owner.id, reporter_tag: tag(this.owner), reporter_username: this.owner.username, reporter_global_name: null, reporter_discriminator: this.owner.discriminator,
+      reporter_email: 'kira@mail.example', reporter_full_legal_name: 'Kira Example', reporter_country_of_residence: 'DE', reported_at: iso(), status: 'pending', report_type: 'message',
+      category: 'spam', additional_info: 'Posts the same link in every channel', reported_user_id: about.id, reported_user_tag: tag(about), reported_user_username: about.username,
+      reported_user_global_name: about.global_name, reported_user_discriminator: about.discriminator, reported_user_avatar_hash: null, reported_guild_id: this.guildId,
+      reported_guild_name: this.guild.name, reported_guild_icon_hash: null, reported_message_id: id(), reported_channel_id: channel.id, reported_channel_name: channel.name ?? null,
+      resolved_at: null, resolved_by_admin_id: null, public_comment: null, reporter_outcome: null, ...extra,
+    };
+    this.admin.reports.push(report);
+    return report;
   }
 
   private member(user: User, extra: Partial<Member> = {}): Member {
@@ -876,6 +930,124 @@ export class FluxerServer {
     this.routes.push({ method, path: new RegExp(`^${path.replaceAll(/:\w+/g, '([^/]+)')}$`), run, open });
   }
 
+  /** The instance's settings as its admin API shows them: some of the real parts, with the real names. */
+  private instanceConfig(): Json {
+    return {
+      registration: { mode: 'open', admin_registration_urls_enabled: true, pending_approval_message: null, allowed_email_domains: [], urls: [] },
+      policy: {
+        single_community_enabled: true, single_community_guild_id: this.guildId, direct_messages_disabled: false, direct_messages_locked: false, friends_disabled: false,
+        personal_notes_enabled: true, guild_create_access: false, premium_mode: 'everyone', services: { gif_enabled: null, youtube_enabled: null, bluesky_enabled: null },
+      },
+      integrations: { smtp: { host: 'mail.example', port: 587, username: 'fluxer', password_set: true } },
+      self_hosted: true,
+      notice: null,
+    };
+  }
+
+  /**
+   * The admin API: reached with `Authorization: Admin <key>` and only with the permission each route needs (403 MISSING_ACL otherwise).
+   * As in Fluxer, a change names only what changes, and a part or field it doesn't know is dropped without a word.
+   */
+  private defineAdminRoutes(): void {
+    const a = this.admin;
+    const admin = (method: string, path: string, acl: string, run: (c: Call) => unknown) =>
+      this.route(
+        method,
+        path,
+        (c) => {
+          const granted = c.auth.startsWith('Admin ') ? a.keys.get(c.auth.slice('Admin '.length)) : undefined;
+          if (!granted) throw new Refused(401, 'UNAUTHORIZED');
+          if (!granted.has(acl)) throw new Refused(403, 'MISSING_ACL', undefined, { message: `Missing the admin permission ${acl}` });
+          return run(c);
+        },
+        true,
+      );
+    /** Sets the fields of `change` that `into` has; objects inside are merged the same way. */
+    const merge = (into: Json, change: Json) => {
+      for (const [k, v] of Object.entries(change)) {
+        if (!Object.hasOwn(into, k)) continue;
+        if (v && typeof v === 'object' && !Array.isArray(v) && into[k] && typeof into[k] === 'object' && !Array.isArray(into[k])) merge(into[k], v);
+        else into[k] = v;
+      }
+    };
+
+    admin('GET', '/admin/instance/config', 'instance:config:view', () => ({ ...a.config, warnings: [] }));
+    admin('PATCH', '/admin/instance/config', 'instance:config:update', (c) => {
+      // Worked out on a copy, so a refused change leaves nothing behind.
+      const next: Json = structuredClone(a.config);
+      for (const [part, change] of Object.entries((c.body ?? {}) as Json)) {
+        if (!['registration', 'policy', 'integrations', 'notice'].includes(part) || change === undefined || change === null) continue;
+        if (part === 'notice') next.notice = change;
+        else if (typeof change !== 'object' || Array.isArray(change)) throw badForm(part, 'INVALID_FORMAT', 'Expected an object');
+        else merge(next[part], change);
+      }
+      if (!['open', 'approval', 'closed'].includes(next.registration.mode)) throw badForm('registration.mode', 'INVALID_ENUM_VALUE', 'Invalid option: expected open, approval or closed');
+      // An empty message is kept as none.
+      if (next.registration.pending_approval_message === '') next.registration.pending_approval_message = null;
+      const warnings = next.registration.mode === 'closed' && !next.registration.admin_registration_urls_enabled ? ['Nobody can create an account now.'] : [];
+      a.config = next;
+      return { ...next, warnings };
+    });
+
+    admin('GET', '/admin/instance/pending-registrations', 'registration:review', () => ({ pending_registrations: a.signups }));
+    admin('PATCH', '/admin/instance/pending-registrations/:user_id', 'registration:review', (c) => {
+      const status = (c.body as Json | null)?.status;
+      if (status !== 'approved' && status !== 'rejected') throw badForm('status', 'INVALID_ENUM_VALUE', 'Invalid option: expected approved or rejected');
+      // Like Fluxer, it decides about any account it is given, waiting or not.
+      a.decisions.push({ userId: c.params[0]!, status });
+      a.signups = a.signups.filter((s) => s.user_id !== c.params[0]);
+      return { pending_registrations: a.signups };
+    });
+
+    const adminUser = (u: User): Json => ({
+      id: u.id, username: u.username, discriminator: Number(u.discriminator), global_name: u.global_name, bot: u.bot === true, system: false, flags: String(u.flags), premium_flags: 0,
+      avatar: u.avatar, banner: null, bio: null, pronouns: null, accent_color: null, email: u.bot ? null : `${u.username}@mail.example`, email_verified: !u.bot, email_bounced: false,
+      email_bounce: null, date_of_birth: u.bot ? null : '2000-02-29', locale: 'en-US', premium_type: null, premium_since: null, premium_until: null, temp_banned_until: null,
+      pending_deletion_at: null, acls: [], traits: [], badge_ids: [], has_totp: false, has_password: !u.bot, claimed: true, account_tier: 'verified', authenticator_types: [],
+      last_active_at: iso(), last_active_ip: '203.0.113.9', last_active_ip_reverse: null, last_active_location: 'Berlin, DE',
+    });
+    admin('GET', '/admin/users', 'user:lookup', (c) => {
+      const limit = Math.min(200, Math.max(1, Number(c.query.limit ?? 50)));
+      let found: User[];
+      if (c.query.resolve) {
+        const wanted = c.query.resolve;
+        const tag = /^(.+)#(\d{1,4})$/.exec(wanted);
+        const one = [...this.users.values()].find((u) => u.id === wanted || (tag && u.username === tag[1] && Number(u.discriminator) === Number(tag[2])));
+        if (!one) throw new Refused(404, 'UNKNOWN_USER');
+        found = [one];
+      } else {
+        const q = String(c.query.q ?? '').toLowerCase();
+        found = [...this.users.values()].filter((u) => u.username.toLowerCase().includes(q) || (u.global_name ?? '').toLowerCase().includes(q));
+      }
+      return { users: found.slice(0, limit).map(adminUser), total: found.length };
+    });
+
+    admin('GET', '/admin/reports', 'report:view', (c) => {
+      const status = c.query.status;
+      if (status !== undefined && status !== 'pending' && status !== 'resolved') throw badForm('status', 'INVALID_ENUM_VALUE', 'Invalid option');
+      const limit = Number(c.query.limit ?? 50);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw badForm('limit', 'VALUE_MUST_BE_INTEGER_IN_RANGE', 'Must be a whole number from 1 to 200');
+      const order = c.query.sort_order === 'asc' ? 1 : -1;
+      const matching = a.reports.filter((r) => !status || r.status === status).sort((x, y) => order * (Date.parse(x.reported_at) - Date.parse(y.reported_at)));
+      return { reports: matching.slice(0, limit), total: matching.length, offset: 0, limit };
+    });
+    admin('PATCH', '/admin/reports/:report_id', 'report:resolve', (c) => {
+      const report = a.reports.find((r) => r.report_id === c.params[0]);
+      if (!report) throw new Refused(404, 'UNKNOWN_REPORT');
+      const b = (c.body ?? {}) as Json;
+      if (b.status !== 'resolved') throw badForm('status', 'INVALID_LITERAL', 'Expected resolved');
+      if (!['actioned', 'no_violation', 'duplicate'].includes(b.resolution)) throw badForm('resolution', 'INVALID_ENUM_VALUE', 'Invalid option');
+      if (b.outcome !== undefined && !['removed', 'warned', 'restricted', 'action_taken', 'no_violation', 'support_offered'].includes(b.outcome)) throw badForm('outcome', 'INVALID_ENUM_VALUE', 'Invalid option');
+      if (b.resolution === 'actioned' && (!b.outcome || ['no_violation', 'support_offered'].includes(b.outcome))) throw badForm('outcome', 'INVALID_FORMAT', 'An actioned report needs what was done');
+      if ((b.resolution === 'duplicate') !== (b.duplicate_of !== undefined)) throw badForm('duplicate_of', 'INVALID_FORMAT', 'Only and always with duplicate');
+      Object.assign(report, {
+        status: 'resolved', resolved_at: iso(), resolved_by_admin_id: this.owner.id, public_comment: b.public_comment ?? null,
+        reporter_outcome: b.outcome ?? (b.resolution === 'no_violation' ? 'no_violation' : null),
+      });
+      return { report_id: report.report_id, status: report.status, resolved_at: report.resolved_at, public_comment: report.public_comment };
+    });
+  }
+
   private defineRoutes(): void {
     const g = `/guilds/${this.guildId}`;
     const member = (userId: string): Member => {
@@ -890,7 +1062,7 @@ export class FluxerServer {
       return r;
     };
 
-    this.route('GET', '/gateway/bot', () => ({ url: this.url.replace('http', 'ws'), shards: 1, session_start_limit: { total: 1000, remaining: 999, reset_after: 14_400_000, max_concurrency: 1 } }));
+    this.route('GET', '/gateway/bot', () => ({ url: this.gateway, shards: 1, session_start_limit: { total: 1000, remaining: 999, reset_after: 14_400_000, max_concurrency: 1 } }));
     this.route(
       'GET',
       '/users/@me',

@@ -1,54 +1,9 @@
 import assert from 'node:assert/strict';
-import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
-import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ChannelType, type GuildChannel, PermissionFlagsBits as P } from 'discord.js';
-import { startHttpServer } from '../../src/http.js';
 import { configureWorldState } from '../../src/warframe/worldstate.js';
-import { type Ordis, answerTo, outside, startOrdis, textOf, written } from './ordis.js';
+import { type McpTools, type Ordis, answerTo, connectMcp, outside, startOrdis, textOf, written } from './ordis.js';
 import { type Channel, FluxerServer, type Role, type User, until } from './server.js';
-
-const TOKEN = 'a-token-for-the-tests-of-the-mcp-server';
-
-interface Tools {
-  client: McpClient;
-  /** Calls a tool and gives what it answered; an error of the tool fails the test. */
-  call: <T = Record<string, unknown>>(name: string, args?: Record<string, unknown>) => Promise<T>;
-  /** Calls a tool that has to refuse, and gives what it says. */
-  refuse: (name: string, args?: Record<string, unknown>) => Promise<string>;
-  close: () => Promise<void>;
-}
-
-/** The bot's own MCP server, talked to over HTTP like Claude Code does it. */
-async function connect(ordis: Ordis): Promise<Tools> {
-  const http = startHttpServer({ ...ordis.ctx, config: { ...ordis.ctx.config, HTTP_PORT: 0, HTTP_HOST: '127.0.0.1', MCP_AUTH_TOKEN: TOKEN } });
-  await new Promise<void>((resolve) => http.once('listening', resolve));
-  const client = new McpClient({ name: 'test', version: '0.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
-  const run = async (name: string, args: Record<string, unknown> = {}) => {
-    const result = await client.callTool({ name, arguments: args });
-    return { failed: result.isError === true, text: (result.content as { text: string }[])[0]!.text };
-  };
-  return {
-    client,
-    call: async <T>(name: string, args?: Record<string, unknown>) => {
-      const { failed, text } = await run(name, args);
-      assert.equal(failed, false, `${name}: ${text}`);
-      return JSON.parse(text) as T;
-    },
-    refuse: async (name, args) => {
-      const { failed, text } = await run(name, args);
-      assert.equal(failed, true, `${name} should refuse, and said ${text}`);
-      return text;
-    },
-    close: async () => {
-      await client.close();
-      http.closeAllConnections();
-      await new Promise<void>((resolve) => http.close(() => resolve()));
-    },
-  };
-}
 
 /** The overwrites of a channel by name: what is allowed and what is taken. */
 const shownRights = (server: FluxerServer, c: Channel): Record<string, [string, string]> =>
@@ -60,7 +15,7 @@ const bits = (...all: bigint[]) => String(all.reduce((sum, b) => sum | b, 0n));
 describe('the MCP server managing a server on Fluxer', () => {
   let server: FluxerServer;
   let ordis: Ordis;
-  let mcp: Tools;
+  let mcp: McpTools;
   let staff: Role;
   let general: Channel;
   let category: Channel;
@@ -78,7 +33,7 @@ describe('the MCP server managing a server on Fluxer', () => {
     server.addEmoji('forma');
     mia = server.addMember('mia', { user: { global_name: 'Mia' } });
     ordis = await startOrdis(server);
-    mcp = await connect(ordis);
+    mcp = await connectMcp(ordis);
   });
   after(async () => {
     await mcp.close();
@@ -328,12 +283,12 @@ describe('the MCP server managing a server on Fluxer', () => {
 describe('the MCP server without being an administrator', () => {
   let server: FluxerServer;
   let ordis: Ordis;
-  let mcp: Tools;
+  let mcp: McpTools;
 
   before(async () => {
     server = await FluxerServer.start({ permissions: P.ViewChannel | P.SendMessages | P.ReadMessageHistory | P.EmbedLinks | P.AddReactions | P.ManageRoles | P.ChangeNickname });
     ordis = await startOrdis(server);
-    mcp = await connect(ordis);
+    mcp = await connectMcp(ordis);
   });
   after(async () => {
     await mcp.close();
