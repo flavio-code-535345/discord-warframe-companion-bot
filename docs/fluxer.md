@@ -37,7 +37,7 @@ You need a Fluxer account with a confirmed email address, and a community you ow
 | `FLUXER_GUILD_ID` | the ID of the community: right-click it → **Copy community ID** |
 | `FLUXER_CLIENT_SECRET` | the client secret (admin panel only) |
 | `PUBLIC_URL` | the address *this* bot is reached at, another one than the Discord bot's (for the admin panel and the example pictures of the screenshot channel) |
-| `PANEL_OWNER_IDS` | your user ID on Fluxer: click your name at the bottom left → **Copy user ID**. It is another one than on Discord |
+| `PANEL_OWNER_IDS` | your user ID on Fluxer: click your name at the bottom left → **Copy user ID**. It is another one than on Discord. Left out: the clan's owners on fluxer.chiavino.de (Flavio and Tumba) |
 | `MCP_AUTH_TOKEN` | a new token for this bot's MCP server |
 | `MCP_ALLOWED_HOSTS` | optional: the host name of *this* bot's address. Never the Discord bot's value: with it, this MCP server refuses every request |
 | `FLUXER_URL` | only for a Fluxer you host yourself: its address |

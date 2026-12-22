@@ -390,10 +390,10 @@ along (people have other IDs on Fluxer).
 **Setup:**
 1. In the Discord Developer Portal, open OAuth2 → Redirects and add `https://<PUBLIC_URL>/admin/callback`.
 2. Copy the OAuth2 Client Secret.
-3. Set `DISCORD_CLIENT_SECRET`, `PUBLIC_URL`, and optionally `PANEL_OWNER_IDS` in the stack. `PANEL_OWNER_IDS` defaults to the clan owner's ID; these owners can't be removed from the panel.
+3. Set `DISCORD_CLIENT_SECRET`, `PUBLIC_URL`, and optionally `PANEL_OWNER_IDS` in the stack. `PANEL_OWNER_IDS` defaults to the clan's owners on Fluxer (Flavio and Tumba); on Discord nobody is built in, so name yours. Owners can't be removed from the panel.
 
 On Fluxer the address goes under your application's **Redirect URIs**, the secret is `FLUXER_CLIENT_SECRET`, and
-`PANEL_OWNER_IDS` has to be your user ID on Fluxer ([docs/fluxer.md](docs/fluxer.md)).
+`PANEL_OWNER_IDS` is your user ID on Fluxer (left empty: the clan's owners; [docs/fluxer.md](docs/fluxer.md)).
 
 **Security:**
 - **Login:** Discord OAuth asks only for the `identify` scope, and Discord's access token is used once and never stored.

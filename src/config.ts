@@ -11,6 +11,12 @@ const httpUrl = z
   .url()
   .refine((v) => /^https?:\/\//i.test(v), 'must start with http:// or https://');
 
+/**
+ * The clan's owners on its Fluxer instance (fluxer.chiavino.de), where it lives since 2026-12-22: Flavio and Tumba. They are the panel's
+ * owners unless PANEL_OWNER_IDS names others; their Discord accounts no longer count.
+ */
+export const CLAN_OWNERS = ['1577042751994724352', '1577073991946862597'] as const;
+
 export const EnvSchema = z.object({
   /** The chat service Ordis serves: Discord, or Fluxer (src/fluxer/). One running bot serves one of them. */
   CHAT_PLATFORM: z.enum(['discord', 'fluxer']).default('discord'),
@@ -66,10 +72,10 @@ export const EnvSchema = z.object({
   // Web admin panel (/admin): login with the chat service's account, whitelisted admins only. Off until both are set.
   DISCORD_CLIENT_SECRET: z.string().min(1).optional(),
   PUBLIC_URL: httpUrl.optional().transform((v) => v?.replace(/\/+$/, '')),
-  /** Always-admins who can't be removed from the panel; others are added in the panel itself. */
+  /** Always-admins who can't be removed from the panel; others are added in the panel itself. Built in: the clan's owners on Fluxer (CLAN_OWNERS). */
   PANEL_OWNER_IDS: z
     .string()
-    .default('603293720061935626')
+    .default(CLAN_OWNERS.join(','))
     .transform((v) => v.split(',').map((s) => s.trim()).filter((s) => /^\d{15,22}$/.test(s))),
   /** Third-party API etiquette (warframe/fetch.ts): the gap between requests to one host, a global cap, the pause after a 403, retries, and cache lifetimes. */
   API_MIN_INTERVAL_MS: z.coerce.number().int().min(0).max(10_000).default(500),
@@ -117,8 +123,6 @@ function forFluxer(env: Record<string, string | undefined>): Record<string, stri
     ENABLE_MESSAGE_CONTENT: 'true',
     ENABLE_MEMBER_LOGGING: 'true',
     ENABLE_WELCOME: env.ENABLE_WELCOME ?? 'true',
-    // The built-in owner is a Discord account; on Fluxer the owner's own ID has to be given.
-    PANEL_OWNER_IDS: env.PANEL_OWNER_IDS ?? '-',
   };
 }
 
@@ -126,7 +130,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // Treat empty strings (common in .env templates and compose files) as unset.
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v !== ''));
   const service = cleaned.CHAT_PLATFORM === 'fluxer' ? 'fluxer' : 'discord';
-  const parsed = EnvSchema.safeParse(service === 'fluxer' ? forFluxer(cleaned) : cleaned);
+  // The built-in owners are Fluxer accounts: on Discord the owner has to be named ('-' lets nobody in).
+  const parsed = EnvSchema.safeParse(service === 'fluxer' ? forFluxer(cleaned) : { PANEL_OWNER_IDS: '-', ...cleaned });
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${envName(i.path.join('.'), service)}: ${i.message}`).join('\n');
     throw new Error(`Invalid configuration:\n${issues}`);

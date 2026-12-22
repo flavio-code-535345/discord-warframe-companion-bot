@@ -14,7 +14,7 @@ import { configureWorldState } from '../src/warframe/worldstate.js';
 import { SESSION_COOKIE, sessionSecret, sign, unsign } from '../src/web/admin/auth.js';
 
 const GUILD = '111111111111111111';
-const OWNER = '603293720061935626';
+const OWNER = '1577042751994724352';
 let baseUrl = '';
 let close: () => void = () => {};
 let store: Store;
@@ -29,6 +29,7 @@ before(async () => {
     DISCORD_GUILD_ID: GUILD,
     DISCORD_CLIENT_SECRET: 'secret',
     PUBLIC_URL: 'https://ratsden.example/',
+    PANEL_OWNER_IDS: OWNER,
     HTTP_HOST: '127.0.0.1',
     DATA_DIR: dataDir,
   });

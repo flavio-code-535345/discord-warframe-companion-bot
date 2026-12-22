@@ -636,7 +636,7 @@ ${s.honeypotChannelId ? `<p>${actionButton(p.session, '/admin/settings/honeypot/
     const body = `${head('Admins', 'Who may sign in to this panel. Owners come from PANEL_OWNER_IDS; everyone else is added here.')}
 <div class="card"><form class="stack" method="post" action="/admin/admins">${csrfField(p.session)}
 <div class="row">
-<label>${platform().name} user ID<input name="user_id" pattern="\\d{15,22}" required placeholder="e.g. 603293720061935626"></label>
+<label>${platform().name} user ID<input name="user_id" pattern="\\d{15,22}" required placeholder="e.g. 1577042751994724352"></label>
 <label>Note (optional)<input name="note" maxlength="100" placeholder="e.g. clan officer"></label>
 </div><div class="actions"><button>Add admin</button> <span class="muted">Right-click a member in ${platform().name} → Copy ${onFluxer() ? 'user ID' : 'User ID (Developer Mode on)'}.</span></div></form></div>
 <div class="card"><table><tr><th>User</th><th>ID</th><th>Role</th><th></th></tr>${owners.join('')}${admins.join('')}</table></div>`;

@@ -20,7 +20,8 @@ describe('choosing the service', () => {
     assert.equal(c.CHAT_PLATFORM, 'discord');
     assert.deepEqual(three(c), ['discord-token', '11', 'discord-secret']);
     assert.deepEqual([c.ENABLE_MESSAGE_CONTENT, c.ENABLE_MEMBER_LOGGING, c.ENABLE_WELCOME], [false, false, false]);
-    assert.ok(c.PANEL_OWNER_IDS.length > 0);
+    assert.deepEqual(c.PANEL_OWNER_IDS, [], 'the built-in owners are Fluxer accounts: on Discord the owner is named');
+    assert.deepEqual(loadConfig({ ...discord, PANEL_OWNER_IDS: '603293720061935626' }).PANEL_OWNER_IDS, ['603293720061935626']);
   });
 
   it('reads the values of the Fluxer bot under their own names, and never those of Discord', () => {
@@ -31,11 +32,11 @@ describe('choosing the service', () => {
     assert.throws(() => loadConfig({ ...discord, CHAT_PLATFORM: 'fluxer' }), (err: Error) => /FLUXER_TOKEN/.test(err.message) && /FLUXER_GUILD_ID/.test(err.message) && !/DISCORD_/.test(err.message));
   });
 
-  it('has what Discord gives only with a privileged intent, and lets nobody in as owner who was not named', () => {
+  it("has what Discord gives only with a privileged intent, and the clan's owners on Fluxer as the built-in owners", () => {
     const c = loadConfig({ ...fluxer, CHAT_PLATFORM: 'fluxer', ENABLE_MESSAGE_CONTENT: 'false' });
     assert.deepEqual([c.ENABLE_MESSAGE_CONTENT, c.ENABLE_MEMBER_LOGGING, c.ENABLE_WELCOME], [true, true, true]);
     assert.equal(loadConfig({ ...fluxer, CHAT_PLATFORM: 'fluxer', ENABLE_WELCOME: 'false' }).ENABLE_WELCOME, false);
-    assert.ok(!c.PANEL_OWNER_IDS.some((id) => /^\d+$/.test(id)), "the built-in owner's ID is a Discord one");
+    assert.deepEqual(c.PANEL_OWNER_IDS, ['1577042751994724352', '1577073991946862597'], 'Flavio and Tumba');
     assert.deepEqual(loadConfig({ ...fluxer, CHAT_PLATFORM: 'fluxer', PANEL_OWNER_IDS: '1584629822171123714' }).PANEL_OWNER_IDS, ['1584629822171123714']);
   });
 
