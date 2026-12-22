@@ -258,9 +258,10 @@ export function connectRest(rest: REST, hooks: RestHooks): Api {
     {
       method: 'PATCH',
       path: /^\/guilds\/(\d+)\/members\/(\d+)$/,
-      run: (_, req) => {
-        // discord.js sends its own spelling of the time-out along with the real one.
+      run: ([guild], req) => {
+        // discord.js sends its own spelling of the time-out along with the real one, and @everyone in a member's list of roles.
         const { communicationDisabledUntil: _spelling, ...body } = plain(req.body);
+        if (Array.isArray(body.roles)) body.roles = body.roles.filter((r: unknown) => r !== guild);
         return call({ ...req, body });
       },
     },

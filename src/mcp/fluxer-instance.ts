@@ -5,6 +5,8 @@ import type { AppContext } from '../context.js';
 import { UserError } from '../errors.js';
 import { type AdminPermission, adminRequest } from '../fluxer/admin.js';
 import { ADMIN_TRAIT, syncAdminTrait } from '../fluxer/admin-trait.js';
+import { badgeOverview, giveBadge, setUpBadges, syncLevelBadges } from '../fluxer/badges.js';
+import { levelingOn } from '../leveling/service.js';
 import { platform } from '../platform.js';
 import { READ_ONLY, snowflake, tool } from './util.js';
 
@@ -163,7 +165,7 @@ const amount = (meta: Json, value: unknown) => {
 };
 
 /**
- * Tools for the Fluxer instance itself (its settings and limits, sign-ups, people and reports), through its admin API with the admin key
+ * Tools for the Fluxer instance itself (its settings and limits, badges, sign-ups, people and reports), through its admin API with the admin key
  * (src/fluxer/admin.ts). Only on Fluxer; without a key each tool says how to make one.
  */
 export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext): void {
@@ -182,6 +184,12 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
   const waiting = async () =>
     list((await call<Json>({ method: 'GET', route: '/admin/instance/pending-registrations', needs: 'registration:review' })).pending_registrations);
   const limits = () => call<LimitAnswer>({ method: 'GET', route: '/admin/limit-config', needs: 'instance:limit_config:view' });
+  const community = () => {
+    const guild = ctx.client.guilds.cache.get(ctx.config.DISCORD_GUILD_ID);
+    if (!guild) throw new UserError('Ordis is not in the community yet.');
+    return guild;
+  };
+  const nameOf = (id: string): string | null => ctx.client.guilds.cache.get(ctx.config.DISCORD_GUILD_ID)?.members.cache.get(id)?.displayName ?? null;
 
   server.registerTool(
     'get_fluxer_instance',
@@ -354,10 +362,8 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
         // In the premium model "everyone" Fluxer drops every rule for the trait premium without a word.
         if (traits?.includes('premium')) throw new UserError('Fluxer drops a rule for the trait premium in the premium model "everyone": pick another trait.');
         if (features) {
-          const guild = ctx.client.guilds.cache.get(ctx.config.DISCORD_GUILD_ID);
-          if (!guild) throw new UserError('Ordis is not in the community yet.');
           // Newer versions of Fluxer add STAGE_CHANNELS only to what they tell the apps: on the server a rule for it would never count.
-          const has = guild.features.map(String).filter((f) => f !== 'STAGE_CHANNELS');
+          const has = community().features.map(String).filter((f) => f !== 'STAGE_CHANNELS');
           const missing = features.filter((f) => !has.includes(f));
           if (missing.length) throw new UserError(`The community doesn't have ${missing.join(', ')}, so the rule would never count. It has: ${has.join(', ') || 'none'}.`);
         }
@@ -418,9 +424,7 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     tool(async () => {
-      const guild = ctx.client.guilds.cache.get(ctx.config.DISCORD_GUILD_ID);
-      if (!guild) throw new UserError('Ordis is not in the community yet.');
-      const result = await syncAdminTrait(ctx, guild);
+      const result = await syncAdminTrait(ctx, community());
       if (!result.rule) {
         return {
           trait: ADMIN_TRAIT,
@@ -428,11 +432,73 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
           note: `No limit rule uses the trait ${ADMIN_TRAIT}, so Ordis leaves it alone. Add one with update_fluxer_limits (a new rule with traits ["${ADMIN_TRAIT}"]).`,
         };
       }
-      const who = (id: string) => {
-        const member = guild.members.cache.get(id);
-        return { id, name: member ? member.displayName : null };
-      };
+      const who = (id: string) => ({ id, name: nameOf(id) });
       return { trait: ADMIN_TRAIT, ruleExists: true, admins: result.admins.map(who), added: result.added.map(who), removed: result.removed.map(who) };
+    }),
+  );
+
+  server.registerTool(
+    'get_fluxer_badges',
+    {
+      title: 'Badges on the Fluxer instance',
+      description: `The badges people can wear on their profile on the Fluxer instance (${host()}), with the members who wear each. The clan has a set of its own: a badge for each level role, which Ordis gives by level, and awards the staff give by hand (give_fluxer_badge); "missing" names the ones of the set that are not on the instance. ${needs('badge:list', 'user:lookup')}`,
+      inputSchema: {},
+      annotations: READ_ONLY,
+    },
+    tool(async () => {
+      const { badges, missing } = await badgeOverview(ctx, community());
+      return {
+        instance: host(),
+        badges: badges.map((b) => ({
+          id: b.id,
+          name: b.name,
+          description: b.description,
+          given: b.ours?.level ? `by level, from ${b.ours.level}` : 'by hand',
+          wornBy: b.wornBy.slice(0, 50).map((id) => nameOf(id) ?? id),
+          ...(b.wornBy.length > 50 ? { andMore: b.wornBy.length - 50 } : {}),
+        })),
+        missing,
+        ...(missing.length ? { note: 'set_up_fluxer_badges makes the missing ones.' } : {}),
+        ...(levelingOn(ctx) ? {} : { leveling: 'off, so Ordis gives no level badges' }),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'set_up_fluxer_badges',
+    {
+      title: "Put the clan's badges on the Fluxer instance",
+      description: `Makes the badges of the clan's set that are missing on the Fluxer instance (one for each level role, and awards for the staff to give by hand; a badge of the same name that is already there is used instead of making a second) and gives every member the badge of the highest level they reached. Ordis keeps that up from then on: at every level-up, and once an hour for whatever was missed. Badges given by hand stay as they are. It stops when the level badges are deleted in Fluxer's admin panel. With update: true the ones that are there get the set's name, description and picture again, for new artwork. Everyone on the instance sees the badges: get the user's OK, then call with confirm: true. ${needs('badge:list', 'badge:create', 'user:lookup', 'user:update:badges')} With update also badge:update.`,
+      inputSchema: {
+        update: z.boolean().optional().describe("Also set the name, description and picture of the set's badges that are there already"),
+        confirm: z.literal(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async ({ update }) => {
+      const guild = community();
+      const done = await setUpBadges(ctx, update === true);
+      const given = levelingOn(ctx) ? await syncLevelBadges(ctx, guild) : null;
+      return {
+        created: done.created,
+        alreadyThere: done.found,
+        ...(update ? { updated: done.updated } : {}),
+        levelBadges: given ? given.map(({ userId, badge }) => ({ userId, name: nameOf(userId), ...(badge ? { given: badge } : { takenAway: true }) })) : 'Leveling is off, so nobody was given one.',
+      };
+    }),
+  );
+
+  server.registerTool(
+    'give_fluxer_badge',
+    {
+      title: 'Give somebody a badge',
+      description: `Gives a person on the Fluxer instance one of its badges, by its name or ID (get_fluxer_badges lists them), or takes it away with take: true. Their other badges stay. The level badges are refused: Ordis gives those by level (set_member_level). Everyone sees it on their profile: confirm who gets what first. ${needs('badge:list', 'user:lookup', 'user:update:badges')}`,
+      inputSchema: { user_id: snowflake, badge: z.string().trim().min(1).max(64).describe('The name of the badge, e.g. "Founder", or its ID'), take: z.boolean().optional().describe('Take the badge away instead') },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async ({ user_id, badge: which, take }) => {
+      const { badge, changed } = await giveBadge(ctx, user_id, which, take === true);
+      return { userId: user_id, name: nameOf(user_id), badge: badge.name, result: take ? (changed ? 'taken away' : 'did not have it') : changed ? 'given' : 'already had it' };
     }),
   );
 

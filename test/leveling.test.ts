@@ -135,5 +135,6 @@ describe('what a level unlocks', () => {
     assert.match(levelUpText('@a', 10, 'Level 10+', ['links']), / You can now embed links!$/);
     assert.equal(levelUpText('@a', 10, 'Level 10+'), '🎉 @a reached **level 10**! New role: **Level 10+**.');
     assert.equal(levelUpText('@a', 11, null, []), '🎉 @a reached **level 11**!');
+    assert.equal(levelUpText('@a', 10, 'Level 10+', ['images'], 'Hunter'), '🎉 @a reached **level 10**! New role: **Level 10+**. New badge: **Hunter**. You can now post images!');
   });
 });

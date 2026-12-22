@@ -1,8 +1,9 @@
 import { type Guild, type GuildMember, type Message, PermissionFlagsBits, type PermissionsBitField } from 'discord.js';
 import type { AppContext } from '../context.js';
+import { levelBadge } from '../fluxer/badges.js';
 import { MESSAGE_COOLDOWN_MS, VOICE_XP_PER_MINUTE, levelOf, mayEarnMessageXp, planLevelRoles, rollMessageXp, type LevelRole } from './xp.js';
 
-/** Messages and voice time earn XP; crossing a level hands out the matching "Level N+" role and announces it. */
+/** Messages and voice time earn XP; crossing a level hands out the matching "Level N+" role (and badge, on Fluxer) and announces it. */
 
 export const levelingOn = (ctx: Pick<AppContext, 'store' | 'config'>): boolean => ctx.store.getSettings(ctx.config.DISCORD_GUILD_ID).levelingOff !== 1;
 
@@ -14,8 +15,19 @@ export async function syncLevelRoles(guild: Guild, member: GuildMember, level: n
   if (!me?.permissions.has('ManageRoles')) return null;
   const plan = planLevelRoles(roleList(guild), level, new Set(member.roles.cache.keys()), me.roles.highest.position);
   if (plan.add) await member.roles.add(plan.add.id, 'Level up').catch((err) => console.warn('[levels] could not add role:', (err as Error).message));
-  if (plan.remove.length) await member.roles.remove(plan.remove.map((r) => r.id), 'Level up').catch((err) => console.warn('[levels] could not remove role:', (err as Error).message));
+  // One by one: several at once are sent as the whole list the member should have. That names @everyone, which Fluxer refuses, and comes from a
+  // cache that may not know the new role yet, which would take it away again.
+  for (const old of plan.remove) await member.roles.remove(old.id, 'Level up').catch((err) => console.warn('[levels] could not remove role:', (err as Error).message));
   return plan.add;
+}
+
+/**
+ * Everything that follows from a member's level: the tier role and, on a Fluxer instance with the clan's badges, the badge on their
+ * profile. `before` is the level they had, when that is known. Returns what they got new.
+ */
+export async function applyLevel(ctx: AppContext, member: GuildMember, level: number, before?: number): Promise<{ role: LevelRole | null; badge: string | null }> {
+  const role = await syncLevelRoles(member.guild, member, level);
+  return { role, badge: await levelBadge(ctx, member.id, level, before) };
 }
 
 /** What a new level role can let a member do that the announcement names: post images (Attach Files) and embed links. */
@@ -33,16 +45,16 @@ export function unlockedBy(granted: Readonly<PermissionsBitField>, had: Readonly
   return rights.filter(([, bit]) => granted.has(bit) && !had.has(bit)).map(([what]) => what);
 }
 
-export function levelUpText(member: string, level: number, roleName: string | null, unlocked: readonly Unlock[] = []): string {
+export function levelUpText(member: string, level: number, roleName: string | null, unlocked: readonly Unlock[] = [], badge: string | null = null): string {
   const what = [unlocked.includes('images') ? 'post images' : '', unlocked.includes('links') ? 'embed links' : ''].filter(Boolean).join(' and ');
-  return `🎉 ${member} reached **level ${level}**!${roleName ? ` New role: **${roleName}**.` : ''}${what ? ` You can now ${what}!` : ''}`;
+  return `🎉 ${member} reached **level ${level}**!${roleName ? ` New role: **${roleName}**.` : ''}${badge ? ` New badge: **${badge}**.` : ''}${what ? ` You can now ${what}!` : ''}`;
 }
 
-async function announce(ctx: AppContext, member: GuildMember, level: number, unlocked: readonly Unlock[], fallback: Message | null, role: LevelRole | null): Promise<void> {
+async function announce(ctx: AppContext, member: GuildMember, level: number, unlocked: readonly Unlock[], fallback: Message | null, role: LevelRole | null, badge: string | null): Promise<void> {
   const channelId = ctx.store.getSettings(ctx.config.DISCORD_GUILD_ID).levelChannelId;
   const channel = channelId ? await ctx.client.channels.fetch(channelId).catch(() => null) : fallback?.channel;
   if (!channel || !channel.isTextBased() || !('send' in channel)) return;
-  const text = levelUpText(String(member), level, role?.name ?? null, unlocked);
+  const text = levelUpText(String(member), level, role?.name ?? null, unlocked, badge);
   await channel.send({ content: text, allowedMentions: { users: [member.id] } }).catch(() => {});
 }
 
@@ -54,9 +66,9 @@ async function award(ctx: AppContext, member: GuildMember, amount: number, now: 
   if (level === previous) return;
   // The rights before the new tier role: the member object only sees the role once Discord or Fluxer reports it.
   const had = member.permissions;
-  const role = await syncLevelRoles(member.guild, member, level);
+  const { role, badge } = await applyLevel(ctx, member, level, previous);
   const granted = role ? member.guild.roles.cache.get(role.id)?.permissions : undefined;
-  await announce(ctx, member, level, granted ? unlockedBy(granted, had) : [], message, role);
+  await announce(ctx, member, level, granted ? unlockedBy(granted, had) : [], message, role, badge);
 }
 
 /** Called for every message in the server. */

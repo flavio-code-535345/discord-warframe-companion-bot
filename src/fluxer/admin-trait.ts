@@ -1,6 +1,6 @@
 import { type Guild, PermissionFlagsBits } from 'discord.js';
 import type { AppContext } from '../context.js';
-import { MissingAdminPermission, adminRequest } from './admin.js';
+import { MissingAdminPermission, adminRequest, adminUsers } from './admin.js';
 
 /**
  * The trait Ordis keeps on the community's administrators (the members whose roles give Administrator, the owner and Ordis himself),
@@ -12,8 +12,6 @@ export const ADMIN_TRAIT = 'community_admin';
 
 /** Who had the trait from Ordis after the last sync: they lose it once they are no longer admins, also after leaving the community. */
 const GIVEN_META = 'fluxer_admin_trait';
-/** Fluxer's list of people takes at most 100 IDs at once. */
-const PAGE = 100;
 
 type Json = Record<string, any>;
 
@@ -54,21 +52,16 @@ export async function syncAdminTrait(ctx: AppContext, guild: Guild): Promise<Adm
   const members = await guild.members.fetch();
   const admins = [...members.filter((m) => m.permissions.has(PermissionFlagsBits.Administrator)).keys()];
   const wanted = new Set(admins);
-  const ids = [...new Set([...admins, ...given(ctx)])];
   const added: string[] = [];
   const removed: string[] = [];
-  for (let i = 0; i < ids.length; i += PAGE) {
-    const found = await adminRequest<Json | null>(key, { method: 'GET', route: '/admin/users', query: { user_id: ids.slice(i, i + PAGE), limit: PAGE }, needs: 'user:lookup' });
-    for (const user of Array.isArray(found?.users) ? (found.users as Json[]) : []) {
-      const id = typeof user?.id === 'string' ? user.id : '';
-      const traits = strings(user?.traits);
-      const has = traits.some(isAdminTrait);
-      if (!id || has === wanted.has(id)) continue;
-      // Fluxer replaces the whole list (keeping the traits it manages itself), so the person's other traits go back as they were.
-      const next = has ? traits.filter((t) => !isAdminTrait(t)) : [...traits, ADMIN_TRAIT];
-      await adminRequest(key, { method: 'PUT', route: `/admin/users/${id}/traits`, body: { traits: next }, needs: 'user:update:traits' });
-      (has ? removed : added).push(id);
-    }
+  for (const { id, traits: listed } of await adminUsers(key, [...new Set([...admins, ...given(ctx)])])) {
+    const traits = strings(listed);
+    const has = traits.some(isAdminTrait);
+    if (has === wanted.has(id)) continue;
+    // Fluxer replaces the whole list (keeping the traits it manages itself), so the person's other traits go back as they were.
+    const next = has ? traits.filter((t) => !isAdminTrait(t)) : [...traits, ADMIN_TRAIT];
+    await adminRequest(key, { method: 'PUT', route: `/admin/users/${id}/traits`, body: { traits: next }, needs: 'user:update:traits' });
+    (has ? removed : added).push(id);
   }
   ctx.store.setMeta(GIVEN_META, JSON.stringify(admins));
   return { rule: true, admins, added, removed };

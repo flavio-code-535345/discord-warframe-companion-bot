@@ -9,11 +9,11 @@ import { type Channel, FluxerServer, type User, until } from './server.js';
 /** Every permission the tools use. */
 const ALL = [
   'instance:config:view', 'instance:config:update', 'instance:limit_config:view', 'instance:limit_config:update', 'registration:review', 'user:lookup', 'user:update:traits',
-  'report:view', 'report:resolve',
+  'user:update:badges', 'badge:list', 'badge:create', 'badge:update', 'report:view', 'report:resolve',
 ];
 const TOOLS = [
-  'get_fluxer_instance', 'update_fluxer_instance', 'get_fluxer_limits', 'update_fluxer_limits', 'sync_fluxer_admin_trait', 'list_fluxer_signups', 'review_fluxer_signup',
-  'find_fluxer_user', 'list_fluxer_reports', 'resolve_fluxer_report',
+  'get_fluxer_instance', 'update_fluxer_instance', 'get_fluxer_limits', 'update_fluxer_limits', 'sync_fluxer_admin_trait', 'get_fluxer_badges', 'set_up_fluxer_badges', 'give_fluxer_badge',
+  'list_fluxer_signups', 'review_fluxer_signup', 'find_fluxer_user', 'list_fluxer_reports', 'resolve_fluxer_report',
 ];
 const MiB = 1024 * 1024;
 
@@ -58,6 +58,9 @@ describe('the MCP tools for the Fluxer instance itself', () => {
         ['get_fluxer_limits', {}],
         ['update_fluxer_limits', { changes: { max_attachment_file_size: 25 * MiB }, confirm: true }],
         ['sync_fluxer_admin_trait', { confirm: true }],
+        ['get_fluxer_badges', {}],
+        ['set_up_fluxer_badges', { confirm: true }],
+        ['give_fluxer_badge', { user_id: mia.id, badge: 'Founder' }],
         ['list_fluxer_signups', {}],
         ['review_fluxer_signup', { user_id: mia.id, decision: 'approve' }],
         ['find_fluxer_user', { query: 'mia' }],

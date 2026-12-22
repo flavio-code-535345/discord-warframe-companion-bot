@@ -9,11 +9,12 @@ import { PRICE_CHECK_MS, checkPriceTrackers } from './discord/price-alerts.js';
 import { updatePromoCodes } from './discord/promo-codes.js';
 import { VAULT_CHECK_MS, watchVault } from './discord/vault-watch.js';
 import { endDueGiveaways } from './giveaways/service.js';
-import { VOICE_XP_MS, awardVoiceXp } from './leveling/service.js';
+import { VOICE_XP_MS, awardVoiceXp, levelingOn } from './leveling/service.js';
 import { SWEEP_INTERVAL_MS, sweepVoice } from './lfg/voice.js';
 import { RIVEN_FIRST_MS, type RivenCrawler } from './rivens/crawler.js';
 import { RIVEN_WATCH_MS, checkRivenWatches } from './rivens/watch.js';
 import { adminTraitJob } from './fluxer/admin-trait.js';
+import { levelBadgesJob } from './fluxer/badges.js';
 import type { FluxerBot } from './fluxer/index.js';
 import { type JobFn, Scheduler } from './scheduler.js';
 import { BARO_PRICE_MS, priceBaroStock } from './warframe/baro.js';
@@ -87,6 +88,8 @@ export function registerJobs(ctx: AppContext, parts: { rivenCrawler: RivenCrawle
     jobs.every('fluxer-tidy', 5 * MIN, () => fluxer.tidy(), { firstMs: 10_000 });
     // The trait that gives the community's admins what the instance's limits take from everyone else (src/fluxer/admin-trait.ts).
     jobs.every('fluxer-admin-trait', 10 * MIN, onServer(() => adminTraitJob(ctx)), { firstMs: 45_000 });
+    // The badge of everyone's level on their profile: a level-up gives it at once, this makes up for what was missed (src/fluxer/badges.ts).
+    jobs.every('fluxer-level-badges', 60 * MIN, onServer(() => (levelingOn(ctx) ? levelBadgesJob(ctx) : undefined)), { firstMs: 75_000 });
   }
   const wiki = parts.wikiCrawler;
   if (wiki) jobs.every('wiki-index', WIKI_CHECK_MS, () => wiki.maybeRefresh(), { firstMs: WIKI_FIRST_MS });

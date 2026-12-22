@@ -3,6 +3,7 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
 import type { AddressInfo } from 'node:net';
 import { AuditLogEvent as Audit, ChannelType as Kind, PermissionFlagsBits as P, SnowflakeUtil } from 'discord.js';
 import { type WebSocket, WebSocketServer } from 'ws';
+import { declaredSize } from '../../src/imaging/size.js';
 
 /**
  * A small Fluxer for the tests: its HTTP API and its gateway as the documentation describes them, with one server in memory. It is strict
@@ -281,8 +282,8 @@ const LIMIT_DEFAULTS: Record<string, number> = {
 
 /**
  * What the instance's admin API works on (the one its admin panel uses, reached with an admin key): the keys with their permissions,
- * the settings, the limits, the sign-ups that wait for approval, the decisions about them and the reports. The routes were read in
- * Fluxer's source, since its public API document leaves them out.
+ * the settings, the limits, the badges, the sign-ups that wait for approval, the decisions about them and the reports. The routes were
+ * read in Fluxer's source, since its public API document leaves them out.
  */
 export interface AdminState {
   keys: Map<string, Set<string>>;
@@ -291,6 +292,10 @@ export interface AdminState {
   limits: { traitDefinitions: string[]; rules: { id: string; filters?: Json; limits: Record<string, number> }[] };
   /** The traits of people, by user ID (a limit rule can be for the people with a trait). */
   traits: Map<string, string[]>;
+  /** The badges of the instance in the order they are shown, and the IDs of the ones people wear, by user ID (at most `maxWorn` each). */
+  badges: Json[];
+  worn: Map<string, string[]>;
+  maxWorn: number;
   signups: Json[];
   decisions: { userId: string; status: string }[];
   reports: Json[];
@@ -357,7 +362,7 @@ export class FluxerServer {
     if (options.invited !== false) this.letIn(options.permissions);
     this.defineRoutes();
     this.admin = {
-      keys: new Map(), config: this.instanceConfig(), limits: { traitDefinitions: [], rules: [{ id: 'default', limits: { ...LIMIT_DEFAULTS } }] }, traits: new Map(), signups: [],
+      keys: new Map(), config: this.instanceConfig(), limits: { traitDefinitions: [], rules: [{ id: 'default', limits: { ...LIMIT_DEFAULTS } }] }, traits: new Map(), badges: [], worn: new Map(), maxWorn: 100, signups: [],
       decisions: [], reports: [],
     };
     this.defineAdminRoutes();
@@ -430,6 +435,19 @@ export class FluxerServer {
     const key = `fa_${id()}`;
     this.admin.keys.set(key, new Set(acls));
     return key;
+  }
+
+  /** An admin makes a badge for profiles in the admin panel. */
+  addBadge(name: string, extra: Json = {}): Json {
+    const last = this.admin.badges.at(-1);
+    const badge: Json = { id: id(), type: 'user', position: String(BigInt(last?.position ?? 0) + (1n << 32n)), name, description: null, asset_url: `${this.url}/media/custom-badges/${id()}.webp`, href: null, ...extra };
+    this.admin.badges.push(badge);
+    return badge;
+  }
+
+  /** An admin deletes a badge there. As in Fluxer, its ID stays in the lists of the people who wear it. */
+  deleteBadge(name: string): void {
+    this.admin.badges = this.admin.badges.filter((b) => b.name !== name);
   }
 
   /** Somebody signs up while new accounts need approval: the account waits. */
@@ -1082,7 +1100,7 @@ export class FluxerServer {
       id: u.id, username: u.username, discriminator: Number(u.discriminator), global_name: u.global_name, bot: u.bot === true, system: false, flags: String(u.flags), premium_flags: 0,
       avatar: u.avatar, banner: null, bio: null, pronouns: null, accent_color: null, email: u.bot ? null : `${u.username}@mail.example`, email_verified: !u.bot, email_bounced: false,
       email_bounce: null, date_of_birth: u.bot ? null : '2000-02-29', locale: 'en-US', premium_type: null, premium_since: null, premium_until: null, temp_banned_until: null,
-      pending_deletion_at: null, acls: [], traits: a.traits.get(u.id) ?? [], badge_ids: [], has_totp: false, has_password: !u.bot, claimed: true, account_tier: 'verified', authenticator_types: [],
+      pending_deletion_at: null, acls: [], traits: a.traits.get(u.id) ?? [], badge_ids: [...(a.worn.get(u.id) ?? [])], has_totp: false, has_password: !u.bot, claimed: true, account_tier: 'verified', authenticator_types: [],
       last_active_at: iso(), last_active_ip: '203.0.113.9', last_active_ip_reverse: null, last_active_location: 'Berlin, DE',
     });
     admin('GET', '/admin/users', 'user:lookup', (c) => {
@@ -1115,6 +1133,69 @@ export class FluxerServer {
       const next = [...new Set([...sent.map((t: string) => t.toLowerCase()).filter((t: string) => !managed(t)), ...kept])];
       if (next.length) a.traits.set(user.id, next);
       else a.traits.delete(user.id);
+      return { user: adminUser(user) };
+    });
+
+    // The badges (fluxer_api's BadgeAdminController and fluxer-schema's AdminBadgeSchemas): a name of 1 to 64 characters, a description of
+    // 1 to 256 or none, a picture of 128 to 1024 pixels a side. Making one takes what is left out as none; changing one names it all.
+    const badgeText = (b: Json, field: string, max: number): string => {
+      const text = typeof b[field] === 'string' ? b[field].trim() : '';
+      if (text.length < 1 || text.length > max) throw badForm(field, 'STRING_LENGTH_INVALID', `Must be 1 to ${max} characters`);
+      return text;
+    };
+    const badgeLook = (b: Json) => {
+      if (b.href !== null && b.href !== undefined && !/^https:\/\/\S+$/.test(String(b.href))) throw badForm('href', 'INVALID_URL_FORMAT');
+      return { name: badgeText(b, 'name', 64), description: b.description === null || b.description === undefined ? null : badgeText(b, 'description', 256), href: b.href ?? null };
+    };
+    const badgePicture = (image: unknown): string => {
+      const data = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(typeof image === 'string' ? image : '');
+      const size = data ? declaredSize(Buffer.from(data[1]!, 'base64')) : null;
+      if (!size) throw badForm('image', 'INVALID_IMAGE_FORMAT');
+      if (Math.min(size.width, size.height) < 128 || Math.max(size.width, size.height) > 1024) throw badForm('image', 'IMAGE_DIMENSIONS_OUT_OF_RANGE');
+      return `${this.url}/media/custom-badges/${id()}.webp`;
+    };
+    admin('GET', '/admin/badges', 'badge:list', (c) => {
+      const { type, ids, after, query, limit = '100' } = c.query as Record<string, string | undefined>;
+      if (type !== undefined && type !== 'user' && type !== 'guild') throw badForm('type', 'INVALID_ENUM_VALUE');
+      const all = a.badges.filter((b) => !type || b.type === type);
+      const answer = (badges: Json[], next: string | null = null) => ({
+        badges, next, version: 'v1', settings: { max_per_user: a.maxWorn, max_per_guild: 50 },
+        built_in: ['staff', 'premium', 'guild_verified', 'guild_partnered', 'guild_discoverable'].map((kind) => ({ kind, asset_url: null, built_in_asset: null, hidden: false })),
+      });
+      if (ids !== undefined) {
+        if (!/^[0-9]{1,20}(?:,[0-9]{1,20}){0,99}$/.test(ids) || after !== undefined || query !== undefined) throw badForm('ids', 'INVALID_FORMAT');
+        return answer(all.filter((b) => ids.split(',').includes(b.id)));
+      }
+      if (!/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > 200) throw badForm('limit', 'VALUE_MUST_BE_INTEGER_IN_RANGE');
+      if (after !== undefined && !/^[gu]-?[0-9]{1,19}$/.test(after)) throw badForm('after', 'INVALID_FORMAT');
+      const rest = after === undefined ? all : all.filter((b) => BigInt(b.position) > BigInt(after.slice(1)));
+      const page = rest.slice(0, Number(limit));
+      return answer(page, rest.length > page.length ? `${page.at(-1)!.type[0]}${page.at(-1)!.position}` : null);
+    });
+    admin('POST', '/admin/badges', 'badge:create', (c) => {
+      const b = (c.body ?? {}) as Json;
+      if (b.type !== 'user' && b.type !== 'guild') throw badForm('type', 'INVALID_ENUM_VALUE');
+      const look = badgeLook(b);
+      return this.addBadge(look.name, { ...look, type: b.type, asset_url: badgePicture(b.image) });
+    });
+    admin('PATCH', '/admin/badges/:badge_id', 'badge:update', (c) => {
+      const badge = a.badges.find((b) => b.id === c.params[0]);
+      if (!badge) throw new Refused(404, 'UNKNOWN_BADGE');
+      const b = (c.body ?? {}) as Json;
+      for (const field of ['name', 'description', 'href']) if (b[field] === undefined) throw badForm(field, 'INVALID_FORMAT', 'Required');
+      return Object.assign(badge, badgeLook(b), b.image === undefined ? {} : { asset_url: badgePicture(b.image) });
+    });
+    // The list replaces what the person wears. A badge that is gone is refused, and so is a new one above the limit.
+    admin('PATCH', '/admin/users/:user_id/badges', 'user:update:badges', (c) => {
+      const user = this.users.get(c.params[0]!);
+      if (!user) throw new Refused(404, 'UNKNOWN_USER');
+      const sent = (c.body as Json | null)?.badge_ids;
+      if (!Array.isArray(sent) || !sent.every((b) => /^\d{1,20}$/.test(String(b)))) throw badForm('badge_ids', 'INVALID_SNOWFLAKE');
+      if (!sent.every((b) => a.badges.some((x) => x.type === 'user' && x.id === b))) throw new Refused(404, 'UNKNOWN_BADGE');
+      const next: string[] = [...new Set<string>(sent)];
+      if (next.length > a.maxWorn && next.some((b) => !a.worn.get(user.id)?.includes(b))) throw new Refused(400, 'MAX_BADGES', undefined, { max_badges: a.maxWorn });
+      if (next.length) a.worn.set(user.id, next);
+      else a.worn.delete(user.id);
       return { user: adminUser(user) };
     });
 
@@ -1484,6 +1565,7 @@ export class FluxerServer {
         this.setVoice(user!, body!.channel_id);
       }
       if (body!.roles) {
+        if (body!.roles.includes(this.guildId)) throw badForm('roles', 'INVALID_ROLE_ID');
         this.need(P.ManageRoles);
         for (const r of new Set([...body!.roles, ...m.roles].filter((x: string) => body!.roles.includes(x) !== m.roles.includes(x)))) if (!this.manages(role(r))) throw forbidden();
       }

@@ -1,6 +1,7 @@
 import { EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
-import { levelingOn, syncLevelRoles } from '../../leveling/service.js';
+import { syncLevelBadges } from '../../fluxer/badges.js';
+import { applyLevel, levelingOn, syncLevelRoles } from '../../leveling/service.js';
 import { levelOf, progressBar, progressOf, xpForLevel } from '../../leveling/xp.js';
 import { UserError } from '../../errors.js';
 import type { Command } from '../command.js';
@@ -124,7 +125,11 @@ export const xp: Command = {
         const member = await guild.members.fetch(row.userId).catch(() => null);
         if (member && (await syncLevelRoles(guild, member, levelOf(row.xp)))) changed++;
       }
-      await interaction.editReply(`Level roles checked for everyone with XP; ${changed} members got a new role.`);
+      const badges = await syncLevelBadges(ctx, guild).then(
+        (done) => (done.length ? ` Level badges changed: ${done.length}.` : ''),
+        (err: Error) => ` The level badges could not be checked: ${err.message}`,
+      );
+      await interaction.editReply(`Level roles checked for everyone with XP; ${changed} members got a new role.${badges}`);
       return;
     }
 
@@ -134,7 +139,7 @@ export const xp: Command = {
 
     if (sub === 'reset') {
       ctx.store.resetXp(guildId, user.id);
-      if (member) await syncLevelRoles(guild, member, 0);
+      if (member) await applyLevel(ctx, member, 0);
       await interaction.editReply(`Reset ${user}. Their level role was removed.`);
       return;
     }
@@ -143,7 +148,7 @@ export const xp: Command = {
     const target = sub === 'give' ? Math.max(0, current + interaction.options.getInteger('amount', true)) : xpForLevel(interaction.options.getInteger('level', true));
     ctx.store.setXp(guildId, user.id, target);
     const level = levelOf(target);
-    if (member) await syncLevelRoles(guild, member, level);
+    if (member) await applyLevel(ctx, member, level);
     await interaction.editReply({ content: `${user} now has ${fmt(target)} XP (level ${level}).`, allowedMentions: { parse: [] } });
   },
 };

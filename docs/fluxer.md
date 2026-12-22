@@ -132,18 +132,31 @@ claude mcp add --transport http --scope user cephalon-ordis-fluxer https://<addr
 
 **The instance itself.** On a Fluxer you host yourself, the MCP server can also manage the instance: its settings (sign-ups, the single
 community, direct messages, services), its limits (the largest upload, message length, screen sharing), the sign-ups that wait for
-approval, people and reports. It needs an admin key:
+approval, people, their badges and reports. It needs an admin key:
 
 1. In Fluxer's admin panel (`/admin` on your instance's address), open **Admin API Keys** and create a key for Ordis.
 2. Tick `instance:config:view`, `instance:config:update`, `instance:limit_config:view`, `instance:limit_config:update`,
-   `registration:review`, `user:lookup`, `user:update:traits`, `report:view` and `report:resolve`, and nothing else. An expiry date is optional.
+   `registration:review`, `user:lookup`, `user:update:traits`, `user:update:badges`, `badge:list`, `badge:create`, `badge:update`,
+   `report:view` and `report:resolve`, and nothing else. An expiry date is optional.
 3. Put the key (it starts with `fa_`) into the bot's `FLUXER_ADMIN_KEY` and restart him.
 
 The tools are `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `sync_fluxer_admin_trait`,
-`list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
+`get_fluxer_badges`, `set_up_fluxer_badges`, `give_fluxer_badge`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`,
+`list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
 admin panel yourself), never show an e-mail address, a birthday or an IP, and can't delete or ban anyone. A key can do only what is
 ticked for it, and Fluxer lets no key make keys or hand out rights. Whoever has the bot's `MCP_AUTH_TOKEN` can use these tools, so keep
 that token as safe as the key.
+
+**Badges on profiles.** The clan has a set of 27 badges (`assets/badges`): one for each level role, from *Initiate* at level 1 to *Eternal*
+at level 60, and 14 awards such as *Founder*, *Mentor* or *Event Champion*. `set_up_fluxer_badges` puts them on the instance, and nothing
+happens before somebody runs it. A badge of the same name that is there already is used instead of making a second one. From then on:
+
+- Every member wears the badge of the highest level they reached, and no other level badge. It changes when the level does, also after
+  `/xp setlevel` and `/xp reset`, and once an hour Ordis makes up for what was missed.
+- The awards are given by hand, with `give_fluxer_badge` or in Fluxer's admin panel. Ordis leaves them, and every other badge, as they are.
+- To stop it, delete the level badges in the admin panel, or turn leveling off (`/setup off feature:Leveling`; what people wear then stays).
+  A badge that was deleted comes back only when the tool is run again.
+- For other artwork, replace the pictures (square WebP files of 128 to 1024 pixels) and run the tool with `update: true`.
 
 **Uploads for the admins only.** A limit of the instance counts everywhere, direct messages included, and above a channel's permissions.
 Fluxer applies a rule for a trait only to raise a limit above the default rule, so the admins keep uploads like this:
@@ -230,3 +243,4 @@ reminders. Settings from the panel's Config page also have to be made again, bec
 | `Ordis may not create emojis in the server` | He lacks *Create emoji & stickers* and writes with plain emojis until he has it |
 | A moderation command says "Something went wrong", and the log shows `TWO_FACTOR_REQUIRED` | The community asks its moderators for two-factor authentication, and a bot counts as its owner: turn it on for the account that created the application |
 | Answers never arrive | The member's private messages are off (see above). Ordis says so in the channel for a moment |
+| Fluxer refuses the picture of a badge, in the admin panel too | A badge's picture counts as an upload by everyone: the limit `avatar_max_size` of the rule `default` has to be larger than the file |

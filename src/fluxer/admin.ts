@@ -9,10 +9,11 @@ import { fieldErrors } from './errors.js';
  * It takes an admin key made in that panel under Admin API Keys (`FLUXER_ADMIN_KEY`, sent as `Authorization: Admin fa_…`), never the
  * bot's token. A key holds only the permissions ticked for it, and Fluxer lets no key make keys or hand out rights. Fluxer's public API
  * document leaves these routes out: they were read in its source (fluxer_api/src/api/admin/controllers, fluxer-schema's AdminSchemas).
- * The MCP tools of src/mcp/fluxer-instance.ts are the only users.
+ * The MCP tools of src/mcp/fluxer-instance.ts use it, and Ordis himself for the admins' trait (admin-trait.ts) and the level badges
+ * (badges.ts).
  */
 
-/** The permissions of an admin key that the MCP tools use, with what each is for. */
+/** The permissions of an admin key that Ordis and the MCP tools use, with what each is for. */
 export const ADMIN_PERMISSIONS = {
   'instance:config:view': 'read the instance settings',
   'instance:config:update': 'change the instance settings',
@@ -21,6 +22,10 @@ export const ADMIN_PERMISSIONS = {
   'registration:review': 'see and decide the sign-ups that wait for approval',
   'user:lookup': 'look people up',
   'user:update:traits': "give people a trait (Ordis keeps one on the community's admins)",
+  'user:update:badges': 'give people badges (Ordis gives the ones for levels)',
+  'badge:list': 'see the badges of the instance',
+  'badge:create': "make the clan's badges",
+  'badge:update': "change the clan's badges",
   'report:view': 'read reports',
   'report:resolve': 'resolve reports',
 } as const;
@@ -37,7 +42,7 @@ const MAX_SAID = 300;
 export const NO_ADMIN_KEY = `No admin key is set. In Fluxer's admin panel, under Admin API Keys, make a key with the permissions ${Object.keys(ADMIN_PERMISSIONS).join(', ')}; set it as FLUXER_ADMIN_KEY in the bot's environment and restart the bot.`;
 
 export interface AdminRequest {
-  method: 'GET' | 'PATCH' | 'PUT';
+  method: 'GET' | 'PATCH' | 'POST' | 'PUT';
   /** The route below the API's address, e.g. /admin/instance/config. */
   route: string;
   /** A list is sent as the parameter repeated (user_id=1&user_id=2). */
@@ -130,4 +135,17 @@ export async function adminRequest<T>(key: string | undefined, req: AdminRequest
   if (!res.ok) throw refusal(res, data, req.needs);
   if (data === undefined) throw new UserError(`Fluxer's admin API answered with something that is not JSON (HTTP ${res.status}).`);
   return data as T;
+}
+
+/** Fluxer looks up at most 100 people by ID at once. */
+const MAX_IDS = 100;
+
+/** The people with these IDs, as the admin API shows them (private things included: never pass one on whole). Who has no account is left out. */
+export async function adminUsers(key: string | undefined, ids: readonly string[]): Promise<({ id: string } & Record<string, unknown>)[]> {
+  const found: ({ id: string } & Record<string, unknown>)[] = [];
+  for (let i = 0; i < ids.length; i += MAX_IDS) {
+    const page = await adminRequest<{ users?: unknown } | null>(key, { method: 'GET', route: '/admin/users', query: { user_id: ids.slice(i, i + MAX_IDS), limit: MAX_IDS }, needs: 'user:lookup' });
+    for (const user of Array.isArray(page?.users) ? page.users : []) if (typeof user?.id === 'string') found.push(user);
+  }
+  return found;
 }

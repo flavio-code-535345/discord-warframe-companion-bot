@@ -5,7 +5,7 @@ import { localAvailable } from '../ssroles/vision.js';
 import type { AppContext } from '../context.js';
 import type { AiLogEntry, AiSource } from '../db.js';
 import { levelOf, xpForLevel } from '../leveling/xp.js';
-import { syncLevelRoles } from '../leveling/service.js';
+import { applyLevel } from '../leveling/service.js';
 import { UserError } from '../errors.js';
 import { getWikiIndex } from '../wiki/index.js';
 import { api } from '../warframe/fetch.js';
@@ -308,9 +308,9 @@ export function registerInsightTools(server: McpServer, ctx: AppContext): void {
           continue;
         }
         store.setXp(guildId, id, xpForLevel(level));
-        const role = await syncLevelRoles(guild, member, level);
+        const { role, badge } = await applyLevel(ctx, member, level);
         console.log(`[mcp-admin] set level of ${id} to ${level} (was ${before})`);
-        results.push({ userId: id, name: member.displayName, before, after: level, roleAdded: role?.name ?? null, result: 'updated' });
+        results.push({ userId: id, name: member.displayName, before, after: level, roleAdded: role?.name ?? null, ...(badge ? { badgeAdded: badge } : {}), result: 'updated' });
       }
       if (!results.length) throw new UserError('No members given.');
       return { results };

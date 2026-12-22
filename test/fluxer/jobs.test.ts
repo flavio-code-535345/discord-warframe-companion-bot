@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { PNG } from 'pngjs';
 import { postBirthdays } from '../../src/birthdays/service.js';
+import { Store } from '../../src/db.js';
 import { APP_EMOJIS } from '../../src/discord/app-emojis.js';
 import { emojiFor, loadEmojis } from '../../src/discord/emoji.js';
 import { watchVault } from '../../src/discord/vault-watch.js';
 import { api } from '../../src/warframe/fetch.js';
 import { INVITE_PERMISSIONS } from '../../src/fluxer/invite.js';
+import { Notes } from '../../src/fluxer/notes.js';
+import { FluxerState } from '../../src/fluxer/state.js';
 import { jobs, registerJobs } from '../../src/jobs.js';
 import type { RivenCrawler } from '../../src/rivens/crawler.js';
 import { type WfinfoTable, buildRelicBook } from '../../src/warframe/relics.js';
@@ -17,6 +20,23 @@ import { type Channel, FluxerServer, type Message, type User, until } from './se
 
 const MIN = 60_000;
 const ADMINISTRATOR = 8n;
+
+describe('a note that deletes itself', () => {
+  it('is deleted once, also when its time runs out during a round of the job', async () => {
+    const state = new FluxerState(new Store(':memory:'));
+    const asked: string[] = [];
+    let answer = () => {};
+    const call = (method: string, route: string) => (asked.push(`${method} ${route}`), new Promise<void>((resolve) => (answer = resolve)));
+    const notes = new Notes(() => ({ call }) as never, state);
+    const ref = { channelId: '1', messageId: '2' };
+    state.addNote(ref, 0);
+    const both = Promise.all([notes.remove(ref), notes.sweep()]);
+    answer();
+    await both;
+    assert.deepEqual(asked, ['DELETE /channels/1/messages/2']);
+    assert.deepEqual(state.dueNotes(Date.now()), []);
+  });
+});
 
 /** Everything Ordis does on his own, by the clock, in a Fluxer server where he is no administrator. */
 describe('background jobs on Fluxer', () => {

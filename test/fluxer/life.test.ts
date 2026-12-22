@@ -232,7 +232,26 @@ describe('life in a Fluxer server', () => {
     server.say(ola, general, 'good evening everyone');
     const up = await until(() => written(server, general).find((m) => /reached \*\*level 1\*\*/.test(textOf(m))), 'the level');
     assert.equal(textOf(up), `🎉 <@${ola.id}> reached **level 1**! New role: **Level 1+**.`);
-    assert.ok(roleNames(ola).includes('Level 1+'));
+    assert.deepEqual(roleNames(ola), ['Level 1+']);
+  });
+
+  it('takes the old level role away with the new one, and can set a whole list of roles', async () => {
+    const [first, second, other] = ['Level 1+', 'Level 5+', 'Wanderer'].map((name) => [...server.roles.values()].find((r) => r.name === name) ?? server.addRole(name, { position: 5 }));
+    const ivy = server.addMember('ivy');
+    const guild = ordis.client.guilds.cache.first()!;
+    await until(() => guild.roles.cache.has(other!.id) && guild.members.cache.has(ivy.id), 'the roles and the member');
+    server.setRoles(ivy.id, [first!.id, other!.id]);
+    const member = guild.members.cache.get(ivy.id)!;
+    await until(() => member.roles.cache.has(other!.id), "the member's roles");
+    ordis.ctx.store.setXp(server.guildId, ivy.id, xpForLevel(5) - 1);
+    server.say(ivy, general, 'one more message');
+    await until(() => written(server, general).some((m) => textOf(m).includes(`<@${ivy.id}> reached **level 5**! New role: **Level 5+**.`)), 'the level');
+    assert.deepEqual(roleNames(ivy).sort(), ['Level 5+', 'Wanderer']);
+
+    // discord.js counts @everyone among the roles of a member and sends it along, which Fluxer refuses.
+    await until(() => member.roles.cache.has(second!.id) && !member.roles.cache.has(first!.id), 'the new roles');
+    await member.roles.remove([second!.id, other!.id]);
+    assert.deepEqual(roleNames(ivy), []);
   });
 
   it('names what a level role unlocks only when the server really gives it', async () => {

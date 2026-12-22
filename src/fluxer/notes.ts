@@ -7,6 +7,8 @@ import type { FluxerState, MessageRef } from './state.js';
  */
 export class Notes {
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  /** The ones being deleted right now: the time of a note can run out just as the job sweeps. */
+  private readonly going = new Map<string, Promise<void>>();
 
   constructor(
     private readonly api: () => Pick<Api, 'call'>,
@@ -20,9 +22,15 @@ export class Notes {
     this.timers.set(ref.messageId, setTimeout(() => void this.remove(ref), ms).unref());
   }
 
-  async remove(ref: MessageRef): Promise<void> {
+  remove(ref: MessageRef): Promise<void> {
     clearTimeout(this.timers.get(ref.messageId));
     this.timers.delete(ref.messageId);
+    const going = this.going.get(ref.messageId) ?? this.delete(ref).finally(() => this.going.delete(ref.messageId));
+    this.going.set(ref.messageId, going);
+    return going;
+  }
+
+  private async delete(ref: MessageRef): Promise<void> {
     try {
       await this.api().call('DELETE', `/channels/${ref.channelId}/messages/${ref.messageId}`);
     } catch (err) {

@@ -57,7 +57,7 @@ of chatter that names no wiki page. It needs the Message Content intent: enable 
 | `/giveaway start · end · reroll · list` | A giveaway with an Enter button and 1–10 winners, drawn when it ends |
 | `/remindme set · list · cancel` | Ordis DMs you a note at a time you pick (`2h`, `3 days`, `tomorrow 9am`, `2026-12-01 18:00` or `24.12.2026 20 Uhr` in the clan time zone); max 25 waiting; if your DMs are closed he answers in the channel; the personal commands (`/now`, `/wf`, `/item`, `/price`, `/relics`, `/wishlist`, `/riven`, `/alecaframe`, `/drops`, `/wiki`, `/ask`, `/track`, `/clan`, `/remindme`) also work in a DM with Ordis, for members of the clan server only |
 | `/birthday set · remove · list` | Ordis wishes you a happy birthday on the day (only day and month are stored) |
-| `/rank` · `/leaderboard` · `/xp` | Levels from chat and voice, with Level roles; staff can give XP, set levels and ignore channels |
+| `/rank` · `/leaderboard` · `/xp` | Levels from chat and voice, with Level roles (on a Fluxer of your own also a badge for the level on the profile); staff can give XP, set levels and ignore channels |
 | `/roles add · remove · post · list` | (Manage Roles) a self-assign panel with one button per role (platform, region, …); its last row switches the clan event, squad and weekly DMs on and off |
 | `/sticky set · edit · remove · list` | (Manage Messages) a message Ordis keeps at the bottom of a channel |
 | `/vc rename · limit · lock · unlock` | Change your own join-to-create voice room |
@@ -433,7 +433,7 @@ Cloudflare Access if your event titles are private.
 | `register_member`, `remove_member`, `set_member_level`, `set_self_role`, `set_activity`, `remove_activity`, `update_bot_settings` | Clan roster and settings |
 | `create_category`, `create_channel`, `edit_channel`, `set_channel_permissions`, `archive_channel`, `create_role`, `edit_role`, `delete_role`, `edit_server`, `create_backup` | Server admin (channels are archived, never deleted) |
 | `update_bot`, `restart_bot` | Pull a new image now, or restart |
-| `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `sync_fluxer_admin_trait`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports`, `resolve_fluxer_report` | Only on Fluxer, with `FLUXER_ADMIN_KEY`: the instance itself (settings, limits such as the largest upload, rules that give the community's admins or its channels more, sign-ups, people, reports; `docs/fluxer.md`) |
+| `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `sync_fluxer_admin_trait`, `get_fluxer_badges`, `set_up_fluxer_badges`, `give_fluxer_badge`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports`, `resolve_fluxer_report` | Only on Fluxer, with `FLUXER_ADMIN_KEY`: the instance itself (settings, limits such as the largest upload, rules that give the community's admins or its channels more, the clan's badges on profiles, sign-ups, people, reports; `docs/fluxer.md`) |
 
 **Claude Code** — this repo ships a project `.mcp.json`, which points at the clan's live bot. Export the token before
 starting Claude Code, and for a bot of your own also its public URL `https://<BOT_DOMAIN>/mcp`. Then approve the

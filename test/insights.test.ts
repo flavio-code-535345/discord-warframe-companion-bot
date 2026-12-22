@@ -16,7 +16,7 @@ function setup(store: Store, members: Record<string, { bot?: boolean; name: stri
     members: {
       cache: new Map(Object.entries(members).map(([id, m]) => [id, { displayName: m.name }])),
       me: null,
-      fetch: async (id: string) => (members[id] ? { id, displayName: members[id]!.name, user: { bot: Boolean(members[id]!.bot) }, roles: { cache: new Map() } } : Promise.reject(new Error('unknown'))),
+      fetch: async (id: string): Promise<unknown> => (members[id] ? { id, guild, displayName: members[id]!.name, user: { bot: Boolean(members[id]!.bot) }, roles: { cache: new Map() } } : Promise.reject(new Error('unknown'))),
     },
     roles: { cache: new Map() },
   };
