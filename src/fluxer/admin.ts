@@ -4,7 +4,8 @@ import { readText } from '../warframe/fetch.js';
 import { fieldErrors } from './errors.js';
 
 /**
- * Fluxer's admin API, the one the instance's own admin panel uses: its settings, the sign-ups that wait for approval, people and reports.
+ * Fluxer's admin API, the one the instance's own admin panel uses: its settings and limits, the sign-ups that wait for approval, people
+ * and reports.
  * It takes an admin key made in that panel under Admin API Keys (`FLUXER_ADMIN_KEY`, sent as `Authorization: Admin fa_…`), never the
  * bot's token. A key holds only the permissions ticked for it, and Fluxer lets no key make keys or hand out rights. Fluxer's public API
  * document leaves these routes out: they were read in its source (fluxer_api/src/api/admin/controllers, fluxer-schema's AdminSchemas).
@@ -15,6 +16,8 @@ import { fieldErrors } from './errors.js';
 export const ADMIN_PERMISSIONS = {
   'instance:config:view': 'read the instance settings',
   'instance:config:update': 'change the instance settings',
+  'instance:limit_config:view': 'read the limits (the largest upload and the like)',
+  'instance:limit_config:update': 'change the limits',
   'registration:review': 'see and decide the sign-ups that wait for approval',
   'user:lookup': 'look people up',
   'report:view': 'read reports',
@@ -33,7 +36,7 @@ const MAX_SAID = 300;
 export const NO_ADMIN_KEY = `No admin key is set. In Fluxer's admin panel, under Admin API Keys, make a key with the permissions ${Object.keys(ADMIN_PERMISSIONS).join(', ')}; set it as FLUXER_ADMIN_KEY in the bot's environment and restart the bot.`;
 
 export interface AdminRequest {
-  method: 'GET' | 'PATCH';
+  method: 'GET' | 'PATCH' | 'PUT';
   /** The route below the API's address, e.g. /admin/instance/config. */
   route: string;
   query?: Record<string, string | number | undefined>;

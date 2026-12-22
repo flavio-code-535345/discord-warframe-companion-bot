@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Store } from '../src/db.js';
 import { levelOf, levelTier, mayEarnMessageXp, planLevelRoles, progressOf, rollMessageXp, xpForLevel, xpForNextLevel, type LevelRole } from '../src/leveling/xp.js';
-import { levelUpText } from '../src/leveling/service.js';
+import { PermissionFlagsBits as P, PermissionsBitField } from 'discord.js';
+import { levelUpText, unlockedBy } from '../src/leveling/service.js';
 
 const role = (id: string, name: string, position: number, managed = false): LevelRole => ({ id, name, position, managed });
 
@@ -117,10 +118,22 @@ describe('screenshot claims reset', () => {
   });
 });
 
-describe('level 10 unlock', () => {
-  it('mentions images and embeds only when level 10 is crossed', () => {
-    assert.match(levelUpText('@a', 10, 9, 'Level 10+'), /images and embed links/);
-    assert.doesNotMatch(levelUpText('@a', 9, 8, null), /images/);
-    assert.doesNotMatch(levelUpText('@a', 11, 10, null), /images/);
+describe('what a level unlocks', () => {
+  const rights = (...bits: bigint[]) => new PermissionsBitField(bits);
+  const both = rights(P.AttachFiles, P.EmbedLinks);
+
+  it('is only what the new level role adds to the rights the member had', () => {
+    assert.deepEqual(unlockedBy(both, rights(P.SendMessages)), ['images', 'links']);
+    assert.deepEqual(unlockedBy(both, rights(P.EmbedLinks)), ['images'], 'everyone may already embed links');
+    assert.deepEqual(unlockedBy(rights(P.Stream, P.EmbedLinks), rights(P.EmbedLinks)), [], 'a role without uploads adds nothing');
+    assert.deepEqual(unlockedBy(both, rights(P.Administrator)), [], 'an administrator may do it all already');
+  });
+
+  it('is named in the announcement, and nothing is promised that the roles do not give', () => {
+    assert.equal(levelUpText('@a', 10, 'Level 10+', ['images', 'links']), '🎉 @a reached **level 10**! New role: **Level 10+**. You can now post images and embed links!');
+    assert.match(levelUpText('@a', 10, 'Level 10+', ['images']), / You can now post images!$/);
+    assert.match(levelUpText('@a', 10, 'Level 10+', ['links']), / You can now embed links!$/);
+    assert.equal(levelUpText('@a', 10, 'Level 10+'), '🎉 @a reached **level 10**! New role: **Level 10+**.');
+    assert.equal(levelUpText('@a', 11, null, []), '🎉 @a reached **level 11**!');
   });
 });

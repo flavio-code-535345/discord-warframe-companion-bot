@@ -5,8 +5,12 @@ import { type McpTools, type Ordis, connectMcp, startOrdis } from './ordis.js';
 import { type Channel, FluxerServer, type User } from './server.js';
 
 /** Every permission the tools use. */
-const ALL = ['instance:config:view', 'instance:config:update', 'registration:review', 'user:lookup', 'report:view', 'report:resolve'];
-const TOOLS = ['get_fluxer_instance', 'update_fluxer_instance', 'list_fluxer_signups', 'review_fluxer_signup', 'find_fluxer_user', 'list_fluxer_reports', 'resolve_fluxer_report'];
+const ALL = ['instance:config:view', 'instance:config:update', 'instance:limit_config:view', 'instance:limit_config:update', 'registration:review', 'user:lookup', 'report:view', 'report:resolve'];
+const TOOLS = [
+  'get_fluxer_instance', 'update_fluxer_instance', 'get_fluxer_limits', 'update_fluxer_limits', 'list_fluxer_signups', 'review_fluxer_signup', 'find_fluxer_user', 'list_fluxer_reports',
+  'resolve_fluxer_report',
+];
+const MiB = 1024 * 1024;
 
 type Json = Record<string, any>;
 
@@ -44,6 +48,8 @@ describe('the MCP tools for the Fluxer instance itself', () => {
       const calls: [string, Json][] = [
         ['get_fluxer_instance', {}],
         ['update_fluxer_instance', { changes: { registration: { mode: 'approval' } }, confirm: true }],
+        ['get_fluxer_limits', {}],
+        ['update_fluxer_limits', { changes: { max_attachment_file_size: 25 * MiB }, confirm: true }],
         ['list_fluxer_signups', {}],
         ['review_fluxer_signup', { user_id: mia.id, decision: 'approve' }],
         ['find_fluxer_user', { query: 'mia' }],
@@ -108,6 +114,64 @@ describe('the MCP tools for the Fluxer instance itself', () => {
     assert.equal(unconfirmed.isError, true);
     assert.equal(adminCalls('PATCH').length, sent);
     assert.equal(server.admin.config.registration.mode, 'approval');
+  });
+
+  it('read the limits, all of them or some with what they are', async () => {
+    const all = await mcp.call<Json>('get_fluxer_limits');
+    assert.deepEqual(all.rules.map((r: Json) => r.id), ['default']);
+    const limits = all.rules[0].limits;
+    assert.deepEqual(Object.keys(limits), ['max_attachment_file_size', 'max_bot_attachment_file_size', 'max_message_length', 'max_screen_share_resolution', 'feature_higher_video_quality']);
+    assert.deepEqual(limits.max_attachment_file_size, { value: 500 * MiB, size: '500 MiB', label: 'Max Attachment File Size' });
+    assert.deepEqual(limits.feature_higher_video_quality, { value: 1, label: 'Higher Video Quality', toggle: true });
+    const one = await mcp.call<Json>('get_fluxer_limits', { keys: ['max_attachment_file_size'] });
+    assert.deepEqual(Object.keys(one.rules[0].limits), ['max_attachment_file_size']);
+    assert.equal(one.rules[0].limits.max_attachment_file_size.description, 'Maximum size of each attachment file.');
+    assert.match(await mcp.refuse('get_fluxer_limits', { keys: ['max_upload'] }), /No such limit: max_upload\. Without keys, get_fluxer_limits lists them all\./);
+  });
+
+  it('change a limit in the rule asked, and send every other rule back as it was', async () => {
+    // A rule of the owner's for people with a trait: Fluxer takes the limits back only as the whole list.
+    const trusted = { id: 'trusted', filters: { traits: ['trusted'] }, limits: { max_attachment_file_size: 100 * MiB } };
+    server.admin.limits.rules.push(structuredClone(trusted));
+    try {
+      const changed = await mcp.call<Json>('update_fluxer_limits', { changes: { max_attachment_file_size: 25 * MiB }, confirm: true });
+      assert.deepEqual(changed, {
+        rule: 'default',
+        changed: { max_attachment_file_size: { label: 'Max Attachment File Size', before: { value: 500 * MiB, size: '500 MiB' }, now: { value: 25 * MiB, size: '25 MiB' } } },
+      });
+      const sent = adminCalls('PUT').at(-1)!.body as Json;
+      assert.equal(sent.limit_config.rules.length, 2, 'the whole list goes back');
+      assert.equal(sent.limit_config.rules[0].limits.max_bot_attachment_file_size, 50 * MiB, 'the other limits of the rule are kept');
+      assert.deepEqual(server.admin.limits.rules[1], trusted, 'the other rule is kept as it was');
+      // Where it now differs, Fluxer's own value shows beside it.
+      const now = await mcp.call<Json>('get_fluxer_limits', { keys: ['max_attachment_file_size'] });
+      assert.deepEqual(now.rules[0].limits.max_attachment_file_size.fluxerDefault, { value: 500 * MiB, size: '500 MiB' });
+      assert.deepEqual(now.rules[1], { id: 'trusted', filters: { traits: ['trusted'] }, limits: { max_attachment_file_size: { value: 100 * MiB, size: '100 MiB', label: 'Max Attachment File Size', description: 'Maximum size of each attachment file.' } } });
+
+      await mcp.call('update_fluxer_limits', { rule: 'trusted', changes: { max_attachment_file_size: 50 * MiB }, confirm: true });
+      assert.equal(server.admin.limits.rules[1]!.limits.max_attachment_file_size, 50 * MiB);
+      assert.equal(server.admin.limits.rules[0]!.limits.max_attachment_file_size, 25 * MiB);
+      // The answer marks the default rule's changed limit; a rule goes back only as Fluxer's schema has one.
+      const resent = (adminCalls('PUT').at(-1)!.body as Json).limit_config.rules;
+      assert.deepEqual(resent.map((r: Json) => Object.keys(r)), [['id', 'limits'], ['id', 'filters', 'limits']]);
+    } finally {
+      server.admin.limits.rules = server.admin.limits.rules.filter((r) => r.id !== 'trusted');
+    }
+  });
+
+  it('never send a limit that does not exist, a value out of its range or a change nobody confirmed', async () => {
+    const sent = adminCalls('PUT').length;
+    assert.match(await mcp.refuse('update_fluxer_limits', { changes: { max_upload: 1 }, confirm: true }), /No such limit: max_upload\. get_fluxer_limits lists them\./);
+    assert.match(await mcp.refuse('update_fluxer_limits', { changes: { feature_higher_video_quality: 2 }, confirm: true }), /feature_higher_video_quality is a toggle: 0 \(off\) or 1 \(on\)\./);
+    assert.match(await mcp.refuse('update_fluxer_limits', { changes: { max_screen_share_resolution: 4320 }, confirm: true }), /max_screen_share_resolution goes from 720 to 2160\./);
+    assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'premium', changes: { max_message_length: 2000 }, confirm: true }), /No rule is called premium\. There are: default\./);
+    assert.match(await mcp.refuse('update_fluxer_limits', { changes: {}, confirm: true }), /Nothing to change/);
+    const unconfirmed = await mcp.client
+      .callTool({ name: 'update_fluxer_limits', arguments: { changes: { max_attachment_file_size: 10 * MiB } } })
+      .catch((err: Error) => ({ isError: true, content: [{ type: 'text', text: err.message }] }));
+    assert.equal(unconfirmed.isError, true);
+    assert.equal(adminCalls('PUT').length, sent);
+    assert.equal(server.admin.limits.rules[0]!.limits.max_attachment_file_size, 25 * MiB);
   });
 
   it('show the sign-ups that wait without their address, and decide only about those', async () => {
@@ -220,6 +284,7 @@ describe('the MCP tools for the Fluxer instance itself', () => {
         /lacks the permission instance:config:update \(to change the instance settings\): tick it for the key under Admin API Keys/,
       );
       assert.match(await viewer.refuse('list_fluxer_signups'), /lacks the permission registration:review/);
+      assert.match(await viewer.refuse('get_fluxer_limits'), /lacks the permission instance:limit_config:view \(to read the limits \(the largest upload and the like\)\)/);
       assert.equal(server.admin.config.registration.mode, 'approval');
     } finally {
       await viewer.close();

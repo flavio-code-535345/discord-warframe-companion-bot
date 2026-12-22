@@ -131,15 +131,16 @@ claude mcp add --transport http --scope user cephalon-ordis-fluxer https://<addr
 ```
 
 **The instance itself.** On a Fluxer you host yourself, the MCP server can also manage the instance: its settings (sign-ups, the single
-community, direct messages, services), the sign-ups that wait for approval, people and reports. It needs an admin key:
+community, direct messages, services), its limits (the largest upload, message length, screen sharing), the sign-ups that wait for
+approval, people and reports. It needs an admin key:
 
 1. In Fluxer's admin panel (`/admin` on your instance's address), open **Admin API Keys** and create a key for Ordis.
-2. Tick `instance:config:view`, `instance:config:update`, `registration:review`, `user:lookup`, `report:view` and `report:resolve`, and
-   nothing else. An expiry date is optional.
+2. Tick `instance:config:view`, `instance:config:update`, `instance:limit_config:view`, `instance:limit_config:update`,
+   `registration:review`, `user:lookup`, `report:view` and `report:resolve`, and nothing else. An expiry date is optional.
 3. Put the key (it starts with `fa_`) into the bot's `FLUXER_ADMIN_KEY` and restart him.
 
-The tools are `get_fluxer_instance`, `update_fluxer_instance`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`,
-`list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
+The tools are `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `list_fluxer_signups`,
+`review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
 admin panel yourself), never show an e-mail address, a birthday or an IP, and can't delete or ban anyone. A key can do only what is
 ticked for it, and Fluxer lets no key make keys or hand out rights. Whoever has the bot's `MCP_AUTH_TOKEN` can use these tools, so keep
 that token as safe as the key.

@@ -260,14 +260,29 @@ export interface ServerOptions {
   invited?: boolean;
 }
 
+/** Some of Fluxer's limits as its admin API describes them (fluxer-constants' LimitConfigMetadata): real names, labels, units and ranges. */
+const LIMIT_METADATA: Record<string, Json> = {
+  max_attachment_file_size: { key: 'max_attachment_file_size', label: 'Max Attachment File Size', description: 'Maximum size of each attachment file.', category: 'files', scope: 'both', isToggle: false, unit: 'bytes' },
+  max_bot_attachment_file_size: { key: 'max_bot_attachment_file_size', label: 'Max Bot Attachment File Size', description: 'Maximum size of each attachment file of a bot.', category: 'files', scope: 'both', isToggle: false, unit: 'bytes', min: 0 },
+  max_message_length: { key: 'max_message_length', label: 'Max Message Length', description: 'Maximum length of a message.', category: 'messages', scope: 'user', isToggle: false, unit: 'count' },
+  max_screen_share_resolution: { key: 'max_screen_share_resolution', label: 'Max Screen Share Resolution', description: 'Highest screen share resolution.', category: 'media', scope: 'user', isToggle: false, unit: 'count', min: 720, max: 2160 },
+  feature_higher_video_quality: { key: 'feature_higher_video_quality', label: 'Higher Video Quality', description: 'Access to higher video streaming quality', category: 'features', scope: 'user', isToggle: true },
+};
+/** Their values in the premium model "everyone", where one rule is for everyone. */
+const LIMIT_DEFAULTS: Record<string, number> = {
+  max_attachment_file_size: 500 * 1024 * 1024, max_bot_attachment_file_size: 50 * 1024 * 1024, max_message_length: 4000, max_screen_share_resolution: 720, feature_higher_video_quality: 1,
+};
+
 /**
  * What the instance's admin API works on (the one its admin panel uses, reached with an admin key): the keys with their permissions,
- * the settings, the sign-ups that wait for approval, the decisions about them and the reports. The routes were read in Fluxer's source,
- * since its public API document leaves them out.
+ * the settings, the limits, the sign-ups that wait for approval, the decisions about them and the reports. The routes were read in
+ * Fluxer's source, since its public API document leaves them out.
  */
 export interface AdminState {
   keys: Map<string, Set<string>>;
   config: Json;
+  /** The limits (Limit Config in the admin panel): rules with a number for each limit, always sent back as the whole list. */
+  limits: { traitDefinitions: string[]; rules: { id: string; filters?: Json; limits: Record<string, number> }[] };
   signups: Json[];
   decisions: { userId: string; status: string }[];
   reports: Json[];
@@ -333,7 +348,7 @@ export class FluxerServer {
     this.token = `${this.bot.id}.secret`;
     if (options.invited !== false) this.letIn(options.permissions);
     this.defineRoutes();
-    this.admin = { keys: new Map(), config: this.instanceConfig(), signups: [], decisions: [], reports: [] };
+    this.admin = { keys: new Map(), config: this.instanceConfig(), limits: { traitDefinitions: [], rules: [{ id: 'default', limits: { ...LIMIT_DEFAULTS } }] }, signups: [], decisions: [], reports: [] };
     this.defineAdminRoutes();
     this.http = createServer((req, res) => void this.answer(req, res));
     // The gateway sits at a path, as on a self-hosted instance (wss://<host>/gateway): a client that drops the path is refused.
@@ -449,6 +464,14 @@ export class FluxerServer {
     const role: Role = { id: id(), name, color: 0, position: 1 + Math.max(-1, ...[...this.roles.values()].map((r) => r.position)), hoist_position: null, permissions: permissions.toString(), hoist: false, mentionable: false, icon: null, unicode_emoji: null, managed: false, ...rest };
     this.roles.set(role.id, role);
     this.dispatch('GUILD_ROLE_CREATE', { guild_id: this.guildId, role });
+    return role;
+  }
+
+  /** An admin changes what a role may do, in the app (the server's ID is @everyone). */
+  setRolePermissions(roleId: string, permissions: bigint): Role {
+    const role = this.roles.get(roleId)!;
+    role.permissions = permissions.toString();
+    this.dispatch('GUILD_ROLE_UPDATE', { guild_id: this.guildId, role });
     return role;
   }
 
@@ -987,6 +1010,38 @@ export class FluxerServer {
       const warnings = next.registration.mode === 'closed' && !next.registration.admin_registration_urls_enabled ? ['Nobody can create an account now.'] : [];
       a.config = next;
       return { ...next, warnings };
+    });
+
+    const limits = () => {
+      // As in Fluxer's answer, a rule of its own names the limits that differ from its defaults.
+      const shown = {
+        ...a.limits,
+        rules: a.limits.rules.map((r) => {
+          const modified = r.id === 'default' ? Object.keys(r.limits).filter((k) => r.limits[k] !== LIMIT_DEFAULTS[k]) : [];
+          return { ...r, ...(modified.length ? { modifiedFields: modified } : {}) };
+        }),
+      };
+      return {
+        limit_config: shown, limit_config_json: JSON.stringify(shown, null, 2), self_hosted: true, defaults: { default: LIMIT_DEFAULTS }, metadata: LIMIT_METADATA,
+        categories: { files: 'Files', messages: 'Messages', media: 'Media', features: 'Features' }, limit_keys: Object.keys(LIMIT_METADATA),
+      };
+    };
+    admin('GET', '/admin/limit-config', 'instance:limit_config:view', limits);
+    admin('PUT', '/admin/limit-config', 'instance:limit_config:update', (c) => {
+      // As Fluxer's schema has it: the whole list comes back, and every limit must be one Fluxer knows, within its range.
+      const sent = (c.body as Json | null)?.limit_config;
+      if (!sent || typeof sent !== 'object' || !Array.isArray(sent.rules)) throw badForm('limit_config.rules', 'INVALID_FORMAT', 'Expected an array');
+      sent.rules.forEach((rule: Json, i: number) => {
+        if (typeof rule?.id !== 'string' || !rule.id) throw badForm(`limit_config.rules.${i}.id`, 'INVALID_FORMAT', 'Expected a rule identifier');
+        for (const [key, value] of Object.entries((rule.limits ?? {}) as Json)) {
+          const meta = LIMIT_METADATA[key];
+          const where = `limit_config.rules.${i}.limits.${key}`;
+          if (!meta) throw badForm(where, 'INVALID_FORMAT', 'Unknown limit');
+          if (!Number.isSafeInteger(value) || value < (meta.min ?? 0) || (meta.max !== undefined && value > meta.max)) throw badForm(where, 'INVALID_FORMAT', 'Out of range');
+        }
+      });
+      a.limits = { traitDefinitions: sent.traitDefinitions ?? [], rules: sent.rules.map((r: Json) => ({ id: r.id, ...(r.filters ? { filters: r.filters } : {}), limits: { ...r.limits } })) };
+      return limits();
     });
 
     admin('GET', '/admin/instance/pending-registrations', 'registration:review', () => ({ pending_registrations: a.signups }));

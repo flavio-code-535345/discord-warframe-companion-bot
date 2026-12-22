@@ -1,4 +1,4 @@
-import { type Guild, type GuildMember, type Message } from 'discord.js';
+import { type Guild, type GuildMember, type Message, PermissionFlagsBits, type PermissionsBitField } from 'discord.js';
 import type { AppContext } from '../context.js';
 import { MESSAGE_COOLDOWN_MS, VOICE_XP_PER_MINUTE, levelOf, mayEarnMessageXp, planLevelRoles, rollMessageXp, type LevelRole } from './xp.js';
 
@@ -18,19 +18,31 @@ export async function syncLevelRoles(guild: Guild, member: GuildMember, level: n
   return plan.add;
 }
 
-/** Level at which members may post images and embed links (the role permissions are set on the server). */
-export const MEDIA_LEVEL = 10;
+/** What a new level role can let a member do that the announcement names: post images (Attach Files) and embed links. */
+export type Unlock = 'images' | 'links';
 
-export function levelUpText(member: string, level: number, previous: number, roleName: string | null): string {
-  const unlocked = previous < MEDIA_LEVEL && level >= MEDIA_LEVEL ? ' You can now post images and embed links!' : '';
-  return `🎉 ${member} reached **level ${level}**!${roleName ? ` New role: **${roleName}**.` : ''}${unlocked}`;
+/**
+ * Which of the two the role grants that the member could not do before (server-wide rights, so an administrator gains nothing). The
+ * announcement promises only what the server really gives: the roles decide, not a fixed level.
+ */
+export function unlockedBy(granted: Readonly<PermissionsBitField>, had: Readonly<PermissionsBitField>): Unlock[] {
+  const rights: [Unlock, bigint][] = [
+    ['images', PermissionFlagsBits.AttachFiles],
+    ['links', PermissionFlagsBits.EmbedLinks],
+  ];
+  return rights.filter(([, bit]) => granted.has(bit) && !had.has(bit)).map(([what]) => what);
 }
 
-async function announce(ctx: AppContext, member: GuildMember, level: number, previous: number, fallback: Message | null, role: LevelRole | null): Promise<void> {
+export function levelUpText(member: string, level: number, roleName: string | null, unlocked: readonly Unlock[] = []): string {
+  const what = [unlocked.includes('images') ? 'post images' : '', unlocked.includes('links') ? 'embed links' : ''].filter(Boolean).join(' and ');
+  return `🎉 ${member} reached **level ${level}**!${roleName ? ` New role: **${roleName}**.` : ''}${what ? ` You can now ${what}!` : ''}`;
+}
+
+async function announce(ctx: AppContext, member: GuildMember, level: number, unlocked: readonly Unlock[], fallback: Message | null, role: LevelRole | null): Promise<void> {
   const channelId = ctx.store.getSettings(ctx.config.DISCORD_GUILD_ID).levelChannelId;
   const channel = channelId ? await ctx.client.channels.fetch(channelId).catch(() => null) : fallback?.channel;
   if (!channel || !channel.isTextBased() || !('send' in channel)) return;
-  const text = levelUpText(String(member), level, previous, role?.name ?? null);
+  const text = levelUpText(String(member), level, role?.name ?? null, unlocked);
   await channel.send({ content: text, allowedMentions: { users: [member.id] } }).catch(() => {});
 }
 
@@ -40,8 +52,11 @@ async function award(ctx: AppContext, member: GuildMember, amount: number, now: 
   const level = levelOf(after);
   const previous = levelOf(before);
   if (level === previous) return;
+  // The rights before the new tier role: the member object only sees the role once Discord or Fluxer reports it.
+  const had = member.permissions;
   const role = await syncLevelRoles(member.guild, member, level);
-  await announce(ctx, member, level, previous, message, role);
+  const granted = role ? member.guild.roles.cache.get(role.id)?.permissions : undefined;
+  await announce(ctx, member, level, granted ? unlockedBy(granted, had) : [], message, role);
 }
 
 /** Called for every message in the server. */

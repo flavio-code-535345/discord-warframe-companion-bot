@@ -114,8 +114,41 @@ const report = (r: Json) => ({
   outcome: text(r.reporter_outcome, 40),
 });
 
+/** A size in bytes as people read it: 25 MiB. */
+export function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${Number.isInteger(value) ? value : value.toFixed(1)} ${units[unit]}`;
+}
+
 /**
- * Tools for the Fluxer instance itself (its settings, sign-ups, people and reports), through its admin API with the admin key
+ * Fluxer's limits as its admin API answers them (Limit Config in its admin panel): rules (`default`, `premium`, or one for people with a
+ * trait) with a number for each limit, the defaults of the premium model in use, and what each limit is (label, unit, range, toggle).
+ */
+interface LimitAnswer extends Json {
+  limit_config?: unknown;
+  defaults?: unknown;
+  metadata?: unknown;
+  limit_keys?: unknown;
+}
+const rulesOf = (a: LimitAnswer): Json[] => (isObject(a.limit_config) ? list(a.limit_config.rules) : []);
+const limitsOf = (rule: Json | undefined): Json => (rule && isObject(rule.limits) ? rule.limits : {});
+const metaOf = (a: LimitAnswer, key: string): Json => (isObject(a.metadata) && isObject(a.metadata[key]) ? a.metadata[key] : {});
+const keysOf = (a: LimitAnswer): string[] => (Array.isArray(a.limit_keys) ? a.limit_keys.filter((k): k is string => typeof k === 'string') : []);
+/** A value of a limit, with the size people read when it counts bytes. */
+const amount = (meta: Json, value: unknown) => {
+  const n = count(value);
+  return { value: n, ...(meta.unit === 'bytes' && n !== null ? { size: sizeText(n) } : {}) };
+};
+
+/**
+ * Tools for the Fluxer instance itself (its settings and limits, sign-ups, people and reports), through its admin API with the admin key
  * (src/fluxer/admin.ts). Only on Fluxer; without a key each tool says how to make one.
  */
 export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext): void {
@@ -133,6 +166,7 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
   const parts = (config: Json) => Object.keys(config).filter((k) => k !== 'warnings' && (isObject(config[k]) || config[k] === null));
   const waiting = async () =>
     list((await call<Json>({ method: 'GET', route: '/admin/instance/pending-registrations', needs: 'registration:review' })).pending_registrations);
+  const limits = () => call<LimitAnswer>({ method: 'GET', route: '/admin/limit-config', needs: 'instance:limit_config:view' });
 
   server.registerTool(
     'get_fluxer_instance',
@@ -194,6 +228,111 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
               note: 'These fields do not read back as they were sent: Fluxer may keep them in another form (an empty text as null, a list sorted), or it does not know them and left them out. Check with get_fluxer_instance.',
             }
           : {}),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'get_fluxer_limits',
+    {
+      title: 'Fluxer instance limits',
+      description: `The limits of the Fluxer instance (${host()}), as Limit Config in its admin panel shows them: the largest upload, message length, emojis, screen sharing and the rest, for each rule. In the premium model "everyone" (policy.premium_mode, get_fluxer_instance) the rule "default" is for everyone; in "mirror", "default" is for people without premium and "premium" for people with it. Sizes are in bytes (with the size people read beside them); fluxerDefault shows Fluxer's own value where it differs. ${needs('instance:limit_config:view')}`,
+      inputSchema: {
+        keys: z.array(z.string().regex(/^[a-z_]{1,60}$/)).max(80).optional().describe('Only these limits, e.g. ["max_attachment_file_size"], with what each one is; all when left out'),
+      },
+      annotations: READ_ONLY,
+    },
+    tool(async ({ keys }) => {
+      const answer = await limits();
+      const known = keysOf(answer);
+      const unknown = (keys ?? []).filter((k) => !known.includes(k));
+      if (unknown.length) throw new UserError(`No such limit: ${unknown.join(', ')}. Without keys, get_fluxer_limits lists them all.`);
+      const wanted = keys?.length ? keys : known;
+      const defaults = isObject(answer.defaults) ? answer.defaults : {};
+      return {
+        instance: host(),
+        rules: rulesOf(answer).map((rule) => {
+          const id = text(rule.id, 64) ?? '?';
+          const own = limitsOf(rule);
+          const fluxer = isObject(defaults[id]) ? defaults[id] : {};
+          const shown = wanted.filter((k) => Object.hasOwn(own, k)).map((k) => {
+            const meta = metaOf(answer, k);
+            const differs = count(fluxer[k]) !== null && count(fluxer[k]) !== count(own[k]);
+            return [
+              k,
+              {
+                ...amount(meta, own[k]),
+                label: text(meta.label, 80),
+                ...(meta.isToggle === true ? { toggle: true } : {}),
+                ...(keys?.length ? { description: text(meta.description, 400) } : {}),
+                ...(differs ? { fluxerDefault: amount(meta, fluxer[k]) } : {}),
+              },
+            ];
+          });
+          return { id, ...(isObject(rule.filters) ? { filters: rule.filters } : {}), limits: Object.fromEntries(shown) };
+        }),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'update_fluxer_limits',
+    {
+      title: 'Change the Fluxer instance limits',
+      description: `Changes limits of the Fluxer instance for everyone a rule covers, e.g. {"max_attachment_file_size": 26214400} in the rule "default" (sizes in bytes: 25 MiB = 26214400; a toggle is 0 or 1). Read them first with get_fluxer_limits. A limit changed here keeps its value when the premium model changes. A bot gets the lower of max_attachment_file_size and max_bot_attachment_file_size. Tell the user exactly what will change and get their OK, then call with confirm: true. ${needs('instance:limit_config:view', 'instance:limit_config:update')}`,
+      inputSchema: {
+        rule: z.string().min(1).max(64).optional().describe('The rule to change; "default" when left out'),
+        changes: z.record(z.string().regex(/^[a-z_]{1,60}$/), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)).describe('The limits to set, by name, with their new values'),
+        confirm: z.literal(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async ({ rule, changes }) => {
+      const ruleId = rule ?? 'default';
+      const names = Object.keys(changes);
+      if (!names.length) throw new UserError('Nothing to change: give at least one limit with its new value.');
+      if (names.length > 30) throw new UserError('Too many limits at once: change at most 30 in one call.');
+      const answer = await limits();
+      const known = keysOf(answer);
+      const unknown = names.filter((k) => !known.includes(k));
+      if (unknown.length) throw new UserError(`No such limit: ${unknown.join(', ')}. get_fluxer_limits lists them.`);
+      for (const k of names) {
+        const meta = metaOf(answer, k);
+        const value = changes[k]!;
+        if (meta.isToggle === true && value !== 0 && value !== 1) throw new UserError(`${k} is a toggle: 0 (off) or 1 (on).`);
+        const min = count(meta.min) ?? 0;
+        const max = count(meta.max);
+        if (value < min || (max !== null && value > max)) throw new UserError(`${k} goes from ${min} to ${max ?? 'any number'}${meta.unit === 'bytes' ? ' bytes' : ''}.`);
+      }
+      // Fluxer takes the limits back only as the whole list: every rule goes back as it was, in the form its schema gives a rule
+      // (id, filters, limits; what the answer adds, like modifiedFields, stays out), with the changes in the one asked for. Fluxer
+      // stores only the limits that differ from its own defaults, so sending the others back marks none of them as changed.
+      const rules = rulesOf(answer).map((r) => ({ id: r.id, ...(isObject(r.filters) ? { filters: structuredClone(r.filters) } : {}), limits: { ...limitsOf(r) } }));
+      const target = rules.find((r) => r.id === ruleId);
+      if (!target) {
+        const ids = rules.map((r) => text(r.id, 64)).filter(Boolean);
+        throw new UserError(`No rule is called ${ruleId}. There are: ${ids.join(', ') || 'none'}.`);
+      }
+      const traits = isObject(answer.limit_config) && Array.isArray(answer.limit_config.traitDefinitions) ? answer.limit_config.traitDefinitions : [];
+      const before = target.limits;
+      target.limits = { ...before, ...changes };
+      const after = await call<LimitAnswer>({
+        method: 'PUT',
+        route: '/admin/limit-config',
+        body: { limit_config: { traitDefinitions: traits, rules } },
+        needs: 'instance:limit_config:update',
+      });
+      const now = limitsOf(rulesOf(after).find((r) => r.id === ruleId));
+      const notReflected = names.filter((k) => now[k] !== changes[k]);
+      return {
+        rule: ruleId,
+        changed: Object.fromEntries(
+          names.map((k) => {
+            const meta = metaOf(answer, k);
+            return [k, { label: text(meta.label, 80), before: amount(meta, before[k]), now: amount(meta, now[k]) }];
+          }),
+        ),
+        ...(notReflected.length ? { notReflected, note: 'These limits do not read back as they were sent: check with get_fluxer_limits.' } : {}),
       };
     }),
   );

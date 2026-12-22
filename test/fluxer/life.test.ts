@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it, mock } from 'node:test';
 import { PermissionFlagsBits as P, PermissionsBitField } from 'discord.js';
 import { INVITE_PERMISSIONS } from '../../src/fluxer/invite.js';
+import { xpForLevel } from '../../src/leveling/xp.js';
 import { setupHoneypot } from '../../src/moderation/honeypot.js';
 import { resetRivenLists } from '../../src/rivens/market.js';
 import { ocr } from '../../src/ssroles/ocr.js';
@@ -232,6 +233,25 @@ describe('life in a Fluxer server', () => {
     const up = await until(() => written(server, general).find((m) => /reached \*\*level 1\*\*/.test(textOf(m))), 'the level');
     assert.equal(textOf(up), `🎉 <@${ola.id}> reached **level 1**! New role: **Level 1+**.`);
     assert.ok(roleNames(ola).includes('Level 1+'));
+  });
+
+  it('names what a level role unlocks only when the server really gives it', async () => {
+    const tier = server.addRole('Level 10+', { position: 5, permissions: P.AttachFiles | P.EmbedLinks });
+    const kai = server.addMember('kai');
+    const guild = ordis.client.guilds.cache.first()!;
+    await until(() => guild.roles.cache.has(tier.id) && guild.members.cache.has(kai.id), 'the role and the member');
+    // Everyone may embed links but not upload: of the two, the level role adds only the pictures.
+    const everyone = BigInt(server.roles.get(server.guildId)!.permissions);
+    server.setRolePermissions(server.guildId, everyone & ~P.AttachFiles);
+    try {
+      await until(() => !guild.roles.everyone.permissions.has(P.AttachFiles), 'the new rights of everyone');
+      ordis.ctx.store.setXp(server.guildId, kai.id, xpForLevel(10) - 1);
+      server.say(kai, general, 'almost there');
+      const up = await until(() => written(server, general).find((m) => /reached \*\*level 10\*\*/.test(textOf(m))), 'the level');
+      assert.equal(textOf(up), `🎉 <@${kai.id}> reached **level 10**! New role: **Level 10+**. You can now post images!`);
+    } finally {
+      server.setRolePermissions(server.guildId, everyone);
+    }
   });
 
   it('keeps the sticky message at the bottom', async () => {

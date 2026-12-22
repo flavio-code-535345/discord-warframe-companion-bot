@@ -433,7 +433,7 @@ Cloudflare Access if your event titles are private.
 | `register_member`, `remove_member`, `set_member_level`, `set_self_role`, `set_activity`, `remove_activity`, `update_bot_settings` | Clan roster and settings |
 | `create_category`, `create_channel`, `edit_channel`, `set_channel_permissions`, `archive_channel`, `create_role`, `edit_role`, `delete_role`, `edit_server`, `create_backup` | Server admin (channels are archived, never deleted) |
 | `update_bot`, `restart_bot` | Pull a new image now, or restart |
-| `get_fluxer_instance`, `update_fluxer_instance`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports`, `resolve_fluxer_report` | Only on Fluxer, with `FLUXER_ADMIN_KEY`: the instance itself (settings, sign-ups, people, reports; `docs/fluxer.md`) |
+| `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports`, `resolve_fluxer_report` | Only on Fluxer, with `FLUXER_ADMIN_KEY`: the instance itself (settings, limits such as the largest upload, sign-ups, people, reports; `docs/fluxer.md`) |
 
 **Claude Code** — this repo ships a project `.mcp.json`, which points at the clan's live bot. Export the token before
 starting Claude Code, and for a bot of your own also its public URL `https://<BOT_DOMAIN>/mcp`. Then approve the
