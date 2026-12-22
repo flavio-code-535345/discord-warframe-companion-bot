@@ -1,4 +1,5 @@
 import {
+  type APIEmbed,
   ChannelType,
   type Guild,
   type GuildChannelCreateOptions,
@@ -8,6 +9,7 @@ import {
   OverwriteType,
   PermissionFlagsBits,
   Routes,
+  type Webhook,
 } from 'discord.js';
 import type { GuildSettings, Store } from '../db.js';
 import { permissionLabels } from '../discord/permissions.js';
@@ -161,8 +163,26 @@ export interface RestoreResult {
   messagesPosted: number;
   /** Old (backup) channel ID → live channel ID, for everything that maps. */
   channelMap: Map<string, string>;
+  /** The same for roles. */
+  roleMap: Map<string, string>;
+  /** What this restore made, by its old ID. A channel that one before it made, and then was cut short, counts until it has a message. */
+  made: { roles: Set<string>; channels: Set<string> };
   errors: string[];
 }
+
+/** Points the mentions of channels and roles in a text, and the server's own emojis, at what they are after a restore. */
+export const mentionsNow =
+  (guild: Guild, { channelMap, roleMap }: Pick<RestoreResult, 'channelMap' | 'roleMap'>) =>
+  (text: string): string =>
+    text
+      .replace(/<(#|@&)(\d+)>/g, (all, kind: string, id: string) => {
+        const now = (kind === '#' ? channelMap : roleMap).get(id);
+        return now ? `<${kind}${now}>` : all;
+      })
+      .replace(/<(a?):(\w{2,32}):(\d+)>/g, (all, _animated: string, name: string, id: string) => {
+        const now = guild.emojis.cache.has(id) ? undefined : [...guild.emojis.cache.values()].find((e) => e.name === name);
+        return now ? `<${now.animated ? 'a' : ''}:${name}:${now.id}>` : all;
+      });
 
 /** Whether Ordis can restore everything: only an administrator gives others every permission, and sees every private category. */
 export const canRestoreAll = (me: GuildMember): boolean => me.guild.ownerId === me.id || me.permissions.has(PermissionFlagsBits.Administrator);
@@ -185,7 +205,7 @@ export async function restoreBackup(
   onProgress: (step: string) => Promise<void> | void = () => {},
 ): Promise<RestoreResult> {
   const reason = 'Cephalon Ordis: restore from backup';
-  const result: RestoreResult = { rolesCreated: 0, rolesUpdated: 0, channelsCreated: 0, channelsUpdated: 0, emojisCreated: 0, bansAdded: 0, messagesPosted: 0, channelMap: new Map(), errors: [] };
+  const result: RestoreResult = { rolesCreated: 0, rolesUpdated: 0, channelsCreated: 0, channelsUpdated: 0, emojisCreated: 0, bansAdded: 0, messagesPosted: 0, channelMap: new Map(), roleMap: new Map([[backup.guild.id, guild.id]]), made: { roles: new Set(), channels: new Set() }, errors: [] };
   const fail = (what: string, err: unknown) => result.errors.push(`${what}: ${(err as Error).message}`);
   await Promise.all([guild.roles.fetch(), guild.channels.fetch(), guild.emojis.fetch()]);
   const me = await guild.members.fetchMe();
@@ -202,7 +222,7 @@ export async function restoreBackup(
 
   // --- roles (lowest first, so creation order roughly matches the old hierarchy) ---
   await onProgress('Restoring roles…');
-  const roleMap = new Map<string, string>([[backup.guild.id, guild.id]]);
+  const { roleMap } = result;
   const everyone = backup.roles.find((r) => r.everyone);
   if (everyone && opts.mode === 'sync') {
     await guild.roles.everyone.setPermissions(given('@everyone', BigInt(everyone.permissions)), reason).catch((e) => fail('@everyone permissions', e));
@@ -223,6 +243,7 @@ export async function restoreBackup(
       .create({ name: r.name, color: r.color, hoist: r.hoist, mentionable: r.mentionable, permissions: given(`role ${r.name}`, BigInt(r.permissions)), reason })
       .then((created) => {
         roleMap.set(r.id, created.id);
+        result.made.roles.add(r.id);
         result.rolesCreated++;
       }, (e) => fail(`role ${r.name}`, e));
   }
@@ -252,17 +273,7 @@ export async function restoreBackup(
     }
     return out;
   };
-  /** Mentions of channels and roles, and the server's own emojis, pointed at what they are now. */
-  const mapMentions = (text: string): string =>
-    text
-      .replace(/<(#|@&)(\d+)>/g, (all, kind: string, id: string) => {
-        const now = (kind === '#' ? result.channelMap : roleMap).get(id);
-        return now ? `<${kind}${now}>` : all;
-      })
-      .replace(/<(a?):(\w{2,32}):(\d+)>/g, (all, _animated: string, name: string, id: string) => {
-        const now = guild.emojis.cache.has(id) ? undefined : [...guild.emojis.cache.values()].find((e) => e.name === name);
-        return now ? `<${now.animated ? 'a' : ''}:${name}:${now.id}>` : all;
-      });
+  const mapMentions = mentionsNow(guild, result);
   // Fluxer has these types in every server.
   const community = onFluxer() || guild.features.includes('COMMUNITY');
   const created = new Set<string>();
@@ -375,24 +386,39 @@ export async function restoreBackup(
   }
 
   // --- message history, only into channels this restore created (or one before it that was cut short) ---
+  result.made.channels = new Set([...created, ...empty]);
   if (opts.messages && backup.includesMessages) {
     for (const c of backup.channels) {
-      if (!(created.has(c.id) || empty.has(c.id)) || !c.messages?.length) continue;
+      if (!result.made.channels.has(c.id) || !c.messages?.length) continue;
       await onProgress(`Re-posting messages in #${c.name}…`);
       const channel = guild.channels.cache.get(result.channelMap.get(c.id)!);
-      if (!channel || !('createWebhook' in channel)) continue;
-      try {
-        const hook = await channel.createWebhook({ name: 'Ordis restore', reason });
-        for (const m of c.messages) {
+      if (!channel || !('createWebhook' in channel) || !('send' in channel)) continue;
+      // Undefined until one is needed, null when it can't be made here.
+      let hook: Webhook | null | undefined;
+      const refused: string[] = [];
+      for (const m of c.messages) {
+        try {
           const content = [mapMentions(m.content), ...m.attachments].filter(Boolean).join('\n').slice(0, 2000);
-          if (!content) continue;
-          await hook.send({ content, username: m.author.slice(0, 80) || 'Unknown', avatarURL: m.avatar ?? undefined, allowedMentions: { parse: [] } });
+          const embeds = (m.embeds ?? []).map((e) => JSON.parse(JSON.stringify(e), (_, v: unknown) => (typeof v === 'string' ? mapMentions(v) : v)) as APIEmbed);
+          if (!content && !embeds.length) continue;
+          const post = { ...(content ? { content } : {}), ...(embeds.length ? { embeds } : {}), allowedMentions: { parse: [] as [] } };
+          // What Ordis wrote he writes again, so it stays his and he can edit it; what others wrote stands under their names.
+          if (m.own) await channel.send(post);
+          else {
+            if (hook === undefined) {
+              hook = null;
+              hook = await channel.createWebhook({ name: 'Ordis restore', reason });
+            }
+            if (!hook) throw new Error('no webhook');
+            await hook.send({ ...post, username: m.author.slice(0, 80) || 'Unknown', avatarURL: m.avatar ?? undefined });
+          }
           result.messagesPosted++;
+        } catch (e) {
+          refused.push((e as Error).message);
         }
-        await hook.delete(reason);
-      } catch (e) {
-        fail(`messages in #${c.name}`, e);
       }
+      if (refused.length) result.errors.push(`messages in #${c.name}: ${refused.length} not posted (${refused[0]})`);
+      await hook?.delete(reason).catch((e) => fail(`the webhook in #${c.name}`, e));
     }
   }
 

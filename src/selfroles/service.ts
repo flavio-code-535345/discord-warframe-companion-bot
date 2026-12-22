@@ -19,7 +19,7 @@ import { brandIcon } from '../discord/identity.js';
 import { levelTier } from '../leveling/xp.js';
 import { UserError } from '../errors.js';
 import { onFluxer } from '../platform.js';
-import { editLive, postLive } from '../discord/live-message.js';
+import { type LiveRef, editLive, postLive, readLive } from '../discord/live-message.js';
 import { isStaffRoleName, masteryOfRoleName } from '../ssroles/roles.js';
 
 /**
@@ -95,6 +95,9 @@ export function rolesPanel(ctx: AppContext, roles: SelfRole[]): Pick<MessageCrea
   const notifications = new ActionRowBuilder<ButtonBuilder>().addComponents(notifyButton('clanEvent'), notifyButton('squad'), notifyButton('weekly'), incarnonButton(), mineButton());
   return { embeds: [embed], components: [...rows.map((row) => new ActionRowBuilder<ButtonBuilder>().addComponents(row.map(button))), notifications] };
 }
+
+/** Where the panel stands, if it was posted. */
+export const rolesPanelRef = (ctx: Pick<AppContext, 'store'>): LiveRef | null => readLive(ctx, PANEL_META);
 
 /** Posts the panel in a channel (the previous one is removed) and remembers it. Returns its link. */
 export async function postRolesPanel(ctx: AppContext, channelId: string): Promise<string> {

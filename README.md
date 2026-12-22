@@ -182,8 +182,9 @@ Message Content intent. `/setup off feature:Honeypot` turns it off.
 ### Server backups (Xenon-style)
 
 Ordis snapshots the server: roles (permissions, colors, order), categories and channels (permissions, topics,
-slowmode, voice settings), emojis, bans, server settings and its own channel setup. Message history is included too
-when `ENABLE_MESSAGE_CONTENT=true`, with the last 50 messages per channel.
+slowmode, voice settings), emojis, bans, server settings and its own setup: which channel is for what, the role menu,
+sticky messages, squad pictures and the channels without XP. Message history is included too when `ENABLE_MESSAGE_CONTENT=true`, with the last 50
+messages per channel and the cards Ordis posted (rules, guides, notices). Posts in forums are not included.
 
 | Command (Administrator) | What it does |
 | --- | --- |
@@ -199,7 +200,7 @@ when `ENABLE_MESSAGE_CONTENT=true`, with the last 50 messages per channel.
   - **Missing only** (the default) recreates what was deleted and touches nothing that still exists, so it's safe to run on a damaged server.
   - **Full sync** also resets existing roles, channels and server settings to how they were in the backup.
 - **Safety:** a restore never deletes anything, and it takes a fresh backup first so it can be undone.
-- **Recovery:** recreated channels get their old position, category and permissions. Saved messages are re-posted into recreated channels through a webhook under the original author names. Ordis's own alert, event and mod-log channels are re-pointed automatically.
+- **Recovery:** recreated channels get their old position, category and permissions. Saved messages are re-posted into recreated channels through a webhook under the original author names; Ordis posts his own again himself. His own channels are re-pointed automatically, and the role menu and sticky messages are posted again where they stood.
 - **If the whole server is deleted:** create a new server, invite Ordis, set `DISCORD_GUILD_ID` to the new server and redeploy. Then run `/backup import` with a downloaded file (or use a stored backup) and `/backup load`. Bot roles from other bots come back when you re-invite those bots.
 - **Where backups live:** in Ordis's database volume on your server. Download one now and then so a copy also survives your host going down.
 

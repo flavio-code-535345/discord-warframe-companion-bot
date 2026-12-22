@@ -84,6 +84,12 @@ function forgetShown(id: FeedId): void {
 const channelMeta = (id: FeedId) => `feed_channel:${id}`;
 const boardId = (id: FeedId) => `feed:${id}`;
 
+/** The messages of all boards that stand in the server now. */
+export function boardMessages(ctx: Pick<AppContext, 'config' | 'store'>): string[] {
+  const settings = ctx.store.getSettings(ctx.config.DISCORD_GUILD_ID);
+  return FEEDS.flatMap((f) => boardMessageIds(ctx, boardId(f.id), settings[f.channel] ?? ''));
+}
+
 /** Builds what every board of this round is drawn from. */
 export function feedInput(ctx: AppContext, round: { ws: WorldState | null; arbyData: ArbitrationData | null; arby: ArbitrationView; now: number }): FeedInput {
   const guildId = ctx.config.DISCORD_GUILD_ID;

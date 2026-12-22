@@ -19,7 +19,7 @@ export function welcomeText(botName: string, ch: WelcomeChannels): string {
   const steps = [
     ch.rules ? `📜 Read the <#${ch.rules}>, they're short` : null,
     ch.guide ? `👋 <#${ch.guide}> shows where everything lives, plus the clan ranks and levels` : null,
-    ch.roles ? `🎭 Pick your platform and which pings you want in <#${ch.roles}>` : null,
+    ch.roles ? `🎭 Pick your platform and region in <#${ch.roles}>` : null,
     ch.ssRoles ? `🖼️ Post your Warframe profile screenshot in <#${ch.ssRoles}> and ${botName} gives you your MR and clan roles` : null,
     ch.chat ? `📖 Ask ${botName} about prices, drops, Baro or anything on the wiki in <#${ch.chat}>` : null,
     '🔍 Find a squad with `/lfg`',

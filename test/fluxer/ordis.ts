@@ -38,7 +38,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 
 export interface StartOptions {
-  /** The bot that was stopped before: this one goes on with its data, as after a restart. */
+  /** The bot that was stopped before: this one goes on with its data, as after a restart (or with `store`, when that is given too). */
   after?: Ordis;
   store?: Store;
   env?: Record<string, string>;
@@ -51,7 +51,7 @@ export interface StartOptions {
 export async function startOrdis(server: FluxerServer, options: StartOptions = {}): Promise<Ordis> {
   configureApi({ limits: { minIntervalMs: 0, perMinute: 100_000, maxRetries: 0 } });
   const config = loadConfig({ CHAT_PLATFORM: 'fluxer', FLUXER_URL: server.url, FLUXER_TOKEN: server.token, FLUXER_GUILD_ID: server.guildId, ...options.env });
-  const store = options.after?.ctx.store ?? options.store ?? new Store(':memory:');
+  const store = options.store ?? options.after?.ctx.store ?? new Store(':memory:');
   options.prepare?.(store, config);
   const endpoints = await discoverFluxer(config.FLUXER_URL, store);
   usePlatform(fluxerPlatform(endpoints));

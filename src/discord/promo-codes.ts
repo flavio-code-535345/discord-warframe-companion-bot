@@ -4,7 +4,7 @@ import { readWikiPage, readWikiSource } from '../warframe/wiki.js';
 import { cleanWikitext } from '../wiki/clean.js';
 import { COLORS } from './embeds.js';
 import { brandIcon } from './identity.js';
-import { editLive, postLive, readLive } from './live-message.js';
+import { type LiveRef, editLive, postLive, readLive } from './live-message.js';
 
 /**
  * The promo codes channel (/setup promos): one message listing the codes the wiki's "Promo Codes" page has under Active Codes, refreshed
@@ -217,6 +217,9 @@ export function promoPanel(ctx: AppContext, codes: DatedPromoCode[], now = Date.
   if (icon) embed.setThumbnail(icon);
   return { embeds: [embed], components: [] };
 }
+
+/** Where the list stands, if it was posted. */
+export const promoPanelRef = (ctx: Pick<AppContext, 'store'>): LiveRef | null => readLive(ctx, PANEL_META);
 
 /** Called every minute by the notifier; does its work once a day, or at once when the channel changed. */
 export async function updatePromoCodes(ctx: AppContext, now = Date.now()): Promise<void> {

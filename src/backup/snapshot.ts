@@ -1,13 +1,16 @@
 import {
+  type APIEmbed,
   ChannelType,
   type Guild,
   GatewayIntentBits,
+  type Message,
   type NonThreadGuildBasedChannel,
   PermissionFlagsBits,
 } from 'discord.js';
 import type { GuildSettings } from '../db.js';
 import { isOwnEmoji } from '../discord/app-emojis.js';
 import { type Platform, emojiFile, platform } from '../platform.js';
+import type { Kept } from './kept.js';
 
 /**
  * A Xenon-style server snapshot: everything needed to rebuild the clan server's structure. IDs are the
@@ -42,6 +45,10 @@ export interface BackupMessage {
   avatar: string | null;
   content: string;
   attachments: string[];
+  /** The cards of a bot's message (rules, a guide, a notice), as they can be sent again. Backups from before 22 December 2026 have none. */
+  embeds?: APIEmbed[];
+  /** Ordis wrote it himself, so he posts it again himself and can still edit it. */
+  own?: true;
   createdAt: number;
 }
 
@@ -84,6 +91,8 @@ export interface ServerBackup {
   bans: { id: string; reason: string | null }[];
   /** Ordis's own channel settings, so they can be pointed at recreated channels. */
   botSettings: Omit<GuildSettings, 'guildId'> | null;
+  /** What the messages are made of that Ordis keeps up himself (kept.ts). Backups from before 22 December 2026 don't have it. */
+  kept?: Kept;
   includesMessages: boolean;
 }
 
@@ -150,8 +159,40 @@ export function summarize(backup: ServerBackup, sizeBytes: number): BackupSummar
   };
 }
 
-/** Takes a snapshot of the server. Message history is included only with the Message Content intent. */
-export async function createSnapshot(guild: Guild, botSettings: GuildSettings | null): Promise<ServerBackup> {
+/** What a card can be sent with. The rest is what the service adds when it shows one: the kind, sizes, its own copies of the pictures. */
+const CARD_FIELDS = ['title', 'description', 'url', 'color', 'timestamp', 'author', 'name', 'icon_url', 'footer', 'text', 'image', 'thumbnail', 'fields', 'value', 'inline'];
+
+/**
+ * The cards of a message. Only bots can write them; the preview of a link isn't one, it comes back with the link. A message of Ordis's
+ * with buttons under it (reactions, on Fluxer) gets none: they work for that one message, and a copy of its card would promise them.
+ */
+function cardsOf(m: Message<true>, own: boolean): APIEmbed[] {
+  if (!(m.author.bot || m.webhookId) || (own && (m.components.length || m.reactions.cache.some((r) => r.me)))) return [];
+  return m.embeds
+    .map((e) => e.data)
+    .filter((e) => (e.type ?? 'rich') === 'rich' && !(e.url && m.content.includes(e.url)))
+    .map((e) => JSON.parse(JSON.stringify(e, CARD_FIELDS), (_, v: unknown) => v ?? undefined) as APIEmbed);
+}
+
+function messageRecord(m: Message<true>): BackupMessage {
+  const own = m.author.id === m.client.user.id;
+  const embeds = cardsOf(m, own);
+  return {
+    author: m.member?.displayName ?? m.author.displayName,
+    avatar: m.author.displayAvatarURL(),
+    content: m.content,
+    attachments: [...m.attachments.values()].map((a) => a.url),
+    ...(embeds.length ? { embeds } : {}),
+    ...(own ? { own } : {}),
+    createdAt: m.createdTimestamp,
+  };
+}
+
+/**
+ * Takes a snapshot of the server. Message history is included only with the Message Content intent. `kept` is what Ordis keeps up
+ * himself (kept.ts): what it is made of, and its messages, which are left out.
+ */
+export async function createSnapshot(guild: Guild, botSettings: GuildSettings | null, kept: { things: Kept; messages: ReadonlySet<string> }): Promise<ServerBackup> {
   await Promise.all([guild.roles.fetch(), guild.channels.fetch(), guild.emojis.fetch()]);
   const me = await guild.members.fetchMe();
   const withMessages = guild.client.options.intents.has(GatewayIntentBits.MessageContent);
@@ -163,15 +204,10 @@ export async function createSnapshot(guild: Guild, botSettings: GuildSettings | 
     if (withMessages && c.isTextBased() && c.permissionsFor(me).has(PermissionFlagsBits.ReadMessageHistory)) {
       const fetched = await c.messages.fetch({ limit: MESSAGES_PER_CHANNEL }).catch(() => null);
       record.messages = [...(fetched?.values() ?? [])]
-        .filter((m) => !m.system && (m.content || m.attachments.size))
+        .filter((m) => !m.system && !kept.messages.has(m.id))
         .reverse()
-        .map((m) => ({
-          author: m.member?.displayName ?? m.author.displayName,
-          avatar: m.author.displayAvatarURL(),
-          content: m.content,
-          attachments: [...m.attachments.values()].map((a) => a.url),
-          createdAt: m.createdTimestamp,
-        }));
+        .map(messageRecord)
+        .filter((m) => m.content || m.attachments.length || m.embeds);
     }
     channels.push(record);
   }
@@ -216,6 +252,7 @@ export async function createSnapshot(guild: Guild, botSettings: GuildSettings | 
     emojis,
     bans: [...(bans?.values() ?? [])].map((b) => ({ id: b.user.id, reason: b.reason ?? null })),
     botSettings: botSettings ? (settings as Omit<GuildSettings, 'guildId'>) : null,
+    kept: kept.things,
     includesMessages: withMessages,
   };
 }

@@ -1,5 +1,6 @@
 import type { AppContext } from '../context.js';
 import type { StoredBackup } from '../db.js';
+import { keptMessages, keptThings } from './kept.js';
 import { type BackupSummary, createSnapshot, summarize } from './snapshot.js';
 
 export const AUTO_BACKUP_INTERVAL_MS = 24 * 3_600_000;
@@ -14,7 +15,7 @@ export function takeBackup(ctx: AppContext, label: string | null, auto: boolean)
   running ??= (async () => {
     const guildId = ctx.config.DISCORD_GUILD_ID;
     const guild = await ctx.client.guilds.fetch(guildId);
-    const snapshot = await createSnapshot(guild, ctx.store.getSettings(guildId));
+    const snapshot = await createSnapshot(guild, ctx.store.getSettings(guildId), { things: keptThings(ctx), messages: keptMessages(ctx) });
     const data = JSON.stringify(snapshot);
     const stored = ctx.store.saveBackup({
       guildId,

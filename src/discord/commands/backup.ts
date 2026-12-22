@@ -11,6 +11,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from 'discord.js';
+import { putBack } from '../../backup/kept.js';
 import { type RestoreOptions, type RestorePlan, canRestoreAll, currentState, planRestore, restoreBackup } from '../../backup/restore.js';
 import { KEEP_AUTO_BACKUPS, summaryOf, takeBackup } from '../../backup/service.js';
 import { type ServerBackup, isForeign, parseBackup, summarize } from '../../backup/snapshot.js';
@@ -290,11 +291,13 @@ export async function handleBackupButton(interaction: ButtonInteraction, ctx: Ap
   const guild = await ctx.client.guilds.fetch(ctx.config.DISCORD_GUILD_ID);
   const progress = (step: string) => interaction.editReply({ content: `♻️ ${step}` }).then(() => {}, () => {});
   const result = await restoreBackup(guild, data, pending.opts, ctx.store, progress);
+  const back = await putBack(ctx, guild, data, pending.opts, result);
 
   const lines = [
     `♻️ Restore from backup #${pending.backupId} finished.`,
     `Roles: ${result.rolesCreated} recreated${pending.opts.mode === 'sync' ? `, ${result.rolesUpdated} reset` : ''} · Channels: ${result.channelsCreated} recreated${pending.opts.mode === 'sync' ? `, ${result.channelsUpdated} reset` : ''}`,
     `Emojis: ${result.emojisCreated} · Bans: ${result.bansAdded} · Messages re-posted: ${result.messagesPosted}`,
+    ...(back.length ? [`Put back: ${back.join(', ')}`] : []),
     `The state before this restore is saved as backup #${safety.id}.`,
     ...(result.errors.length ? [`⚠️ ${result.errors.length} item${result.errors.length === 1 ? '' : 's'} failed:`, ...result.errors.slice(0, 8).map((e) => `• ${e}`)] : []),
   ];

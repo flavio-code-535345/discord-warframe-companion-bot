@@ -127,7 +127,17 @@ function fakeGuild(opts: { roles: string[]; channels: { id: string; type: Channe
         const ch: Record<string, unknown> = {
           id,
           ...a,
-          createWebhook: async () => ({ send: async (m: unknown) => calls.push({ op: 'webhook.send', args: { m } }), delete: async () => {} }),
+          send: async (m: unknown) => calls.push({ op: 'channel.send', args: { id, m } }),
+          createWebhook: async () => {
+            calls.push({ op: 'webhook.create', args: { id } });
+            return {
+              send: async (m: { content?: string }) => {
+                if (m.content === 'refuse me') throw new Error('refused');
+                calls.push({ op: 'webhook.send', args: { id, m } });
+              },
+              delete: async () => calls.push({ op: 'webhook.delete', args: { id } }),
+            };
+          },
           edit: async (e: Record<string, unknown>) => calls.push({ op: 'channel.edit', args: { id, ...Object.assign(ch, e) } }),
         };
         channels.set(id, ch);
@@ -199,6 +209,29 @@ test('restoreBackup points every channel setting at the channel it is now, and t
   const topics = calls.filter((c) => c.op === 'channel.edit').map((c) => [c.args.id, c.args.topic]);
   assert.deepEqual(topics, [[now, `News is in <#${result.channelMap.get(news)}>, not in <#999>`]]);
   assert.equal((calls.find((c) => c.op === 'webhook.send')!.args.m as { content: string }).content, `see <#${result.channelMap.get(news)}> <@&g-new>`);
+});
+
+test('restoreBackup posts cards again: Ordis writes his own himself, everything else stands under the name of its author', async () => {
+  const { guild, calls } = fakeGuild({ roles: ['g-new'], channels: [] });
+  const backup = sampleBackup();
+  const card = (who: string) => ({ title: 'Rules', description: `Be kind, or ask <@&${who}>`, color: 0xffffff, fields: [{ name: 'Who', value: `<@&${who}>`, inline: true }], footer: { text: 'The den' }, thumbnail: { url: 'https://example.com/logo.png' } });
+  const by = (author: string, content: string, more: object = {}) => ({ author, avatar: null, content, attachments: [], createdAt: 1, ...more });
+  backup.channels[1]!.messages = [by('Ordis', '', { embeds: [card(OLD_GUILD)], own: true }), by('Rat', 'refuse me'), by('Builds', 'new', { embeds: [{ title: 'Build 5' }] }), by('Nobody', '')];
+  backup.channels[2]!.messages = [by('Ordis', 'Welcome to the news.', { own: true })];
+
+  const result = await restoreBackup(guild, backup, { mode: 'missing', bans: false, messages: true }, new Store(':memory:'));
+  const [general, news] = ['c-general', 'c-news'].map((id) => result.channelMap.get(id)!);
+  const quiet = { parse: [] };
+  assert.deepEqual(calls.filter((c) => /^(webhook|channel\.send)/.test(c.op)).map((c) => [c.op, c.args.id, c.args.m]), [
+    ['channel.send', general, { embeds: [card('g-new')], allowedMentions: quiet }],
+    ['webhook.create', general, undefined],
+    ['webhook.send', general, { content: 'new', embeds: [{ title: 'Build 5' }], allowedMentions: quiet, username: 'Builds', avatarURL: undefined }],
+    ['webhook.delete', general, undefined],
+    // Nobody else wrote there, so there is no webhook.
+    ['channel.send', news, { content: 'Welcome to the news.', allowedMentions: quiet }],
+  ]);
+  assert.equal(result.messagesPosted, 3);
+  assert.deepEqual(result.errors, ['messages in #general: 1 not posted (refused)'], 'one that is refused does not stop the others');
 });
 
 test('restoreBackup without administrator rights makes roles without what Ordis may not give, and says so', async () => {

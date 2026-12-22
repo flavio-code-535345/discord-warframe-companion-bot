@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { ChannelType, type GuildChannel, PermissionFlagsBits as P } from 'discord.js';
+import { ChannelType, type GuildChannel, PermissionFlagsBits as P, type TextChannel } from 'discord.js';
 import { BACKUP_VERSION, type BackupChannel, type BackupRole, type ServerBackup } from '../../src/backup/snapshot.js';
+import { Store } from '../../src/db.js';
+import { boardKey } from '../../src/discord/board.js';
+import { setupHoneypot } from '../../src/moderation/honeypot.js';
+import { removeSticky, saveSticky } from '../../src/sticky/service.js';
 import { configureWorldState } from '../../src/warframe/worldstate.js';
-import { type Ordis, answerTo, startOrdis, textOf, written } from './ordis.js';
-import { type Channel, FluxerServer, type Role, until } from './server.js';
+import { type McpTools, type Ordis, answerTo, connectMcp, startOrdis, textOf, written } from './ordis.js';
+import { type Channel, FluxerServer, type Role, type User, until } from './server.js';
+
+/** The bot of the group of tests before: the parts of him that exist once in a process go on with the next one's data. */
+let last: Ordis | undefined;
+/** Ordis with a database of his own. */
+const start = async (server: FluxerServer): Promise<Ordis> => (last = await startOrdis(server, { after: last, store: new Store(':memory:') }));
 
 const rank = (server: FluxerServer): Role[] => [...server.roles.values()].sort((a, b) => b.position - a.position || (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
 
@@ -69,7 +78,7 @@ describe('a backup of a server on Fluxer', () => {
     server.addChannel('📢┃news', { type: ChannelType.GuildAnnouncement, parent_id: den.id });
     server.say(mia, general, `Look at <#${staffRoom.id}> <:forma:${forma.id}>`);
     server.say(server.owner, general, 'Nice.', { files: ['build.png'] });
-    ordis = await startOrdis(server);
+    ordis = await start(server);
     ordis.ctx.store.updateSettings(server.guildId, { welcomeChannelId: general.id, modLogChannelId: staffRoom.id });
   });
   after(async () => {
@@ -174,13 +183,13 @@ function fromDiscord(): ServerBackup {
 describe('a server that moves from Discord to Fluxer', () => {
   let server: FluxerServer;
   let ordis: Ordis;
-  let start: Channel;
+  let first: Channel;
 
   before(async () => {
     server = await FluxerServer.start();
     // What a new server on Fluxer looks like: Ordis's role shares its number with nobody yet, and there is one channel.
-    start = server.addChannel('general');
-    ordis = await startOrdis(server);
+    first = server.addChannel('general');
+    ordis = await start(server);
   });
   after(async () => {
     await ordis.stop();
@@ -191,8 +200,8 @@ describe('a server that moves from Discord to Fluxer', () => {
 
   it('is built from the backup file of Discord', async () => {
     const file = { name: 'ordis-backup-7-2026-12-20.json', bytes: Buffer.from(JSON.stringify(fromDiscord())), type: 'application/json' };
-    assert.match(textOf(await ask(server, start, '/backup import', [file])), /Imported\.\n\*\*#1\*\*.*imported: ordis-backup-7-2026-12-20\.json\n-# 13 roles · 8 channels · 1 emojis · 1 bans · 2 messages/s);
-    const { preview, report } = await restore(server, start, '/backup load 1');
+    assert.match(textOf(await ask(server, first, '/backup import', [file])), /Imported\.\n\*\*#1\*\*.*imported: ordis-backup-7-2026-12-20\.json\n-# 13 roles · 8 channels · 1 emojis · 1 bans · 2 messages/s);
+    const { preview, report } = await restore(server, first, '/backup load 1');
     assert.match(preview, /This backup is of a server on Discord\. People have other IDs here/);
     assert.match(preview, /this takes about 2 minutes\. If it is cut short, load the backup again/);
     assert.match(preview, /Bot roles that come back when those bots are re-invited\nSomeBot/);
@@ -227,7 +236,7 @@ describe('a server that moves from Discord to Fluxer', () => {
 
   it('is not built twice when the backup is loaded again, only finished', async () => {
     const was = shape(server);
-    const { preview } = await restore(server, start, '/backup load 1');
+    const { preview } = await restore(server, first, '/backup load 1');
     assert.match(preview, /Nothing is missing: the server already matches this backup/);
 
     const guild = ordis.client.guilds.cache.get(server.guildId)!;
@@ -239,10 +248,186 @@ describe('a server that moves from Discord to Fluxer', () => {
     server.messages.set(trap.id, []);
     trap.last_message_id = null;
     await until(() => !guild.channels.cache.has(chat.id) && guild.roles.cache.size === server.roles.size, 'Ordis to know of it');
-    const { report } = await restore(server, start, '/backup load 1');
+    const { report } = await restore(server, first, '/backup load 1');
     assert.match(report, /Roles: 1 recreated · Channels: 1 recreated\nEmojis: 0 · Bans: 0 · Messages re-posted: 2/);
     assert.deepEqual(shape(server), was);
     assert.equal(server.of(trap).length, 1);
+    assert.deepEqual(server.refusals, []);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+describe('cards, and what Ordis keeps up himself', () => {
+  let server: FluxerServer;
+  let ordis: Ordis;
+  let mcp: McpTools;
+  let mia: User;
+  let staffRoom: Channel;
+  let data: ServerBackup;
+
+  const room = (name: string): Channel => server.listed().find((c) => c.name === name)!;
+  const role = (name: string): Role => [...server.roles.values()].find((r) => r.name === name)!;
+  const icon = () => `<:pc:${[...server.emojis.values()].find((e) => e.name === 'pc')!.id}>`;
+  const guild = () => ordis.client.guilds.cache.get(server.guildId)!;
+  const text = (name: string) => guild().channels.cache.get(room(name).id) as TextChannel;
+  const store = () => ordis.ctx.store;
+  const rules = () => ({ description: `1. Be kind.\n2. Pick your roles in <#${room('roles').id}>.`, value: `Ask <@&${role('PC').id}> ${icon()}` });
+
+  before(async () => {
+    server = await FluxerServer.start();
+    for (const r of server.members.get(server.bot.id)!.roles) server.roles.get(r)!.position = 6;
+    server.addRole('PC', { position: 2, permissions: 0n });
+    server.addRole('EU', { position: 1, permissions: 0n });
+    server.addEmoji('pc');
+    for (const name of ['staff', 'rules', 'roles', 'trap', 'screenshots', 'alerts', 'lfg', 'general']) server.addChannel(name);
+    staffRoom = room('staff');
+    mia = server.addMember('mia', { user: { global_name: 'Mia' } });
+    ordis = await start(server);
+    mcp = await connectMcp(ordis);
+
+    // A card of his own, which Fluxer gives back with more than it was sent with.
+    const { messageId } = await mcp.call<{ messageId: string }>('post_message', { channel_id: room('rules').id, content: 'The rules are coming.' });
+    await mcp.call('edit_message', { channel_id: room('rules').id, message_id: messageId, content: '', embed: { title: 'Rules', description: rules().description, fields: [{ name: 'Questions', value: rules().value }], footer: 'The Rats Den 69' } });
+    Object.assign(server.of(room('rules'))[0]!.embeds[0]!, { url: null, timestamp: null, provider: null, nsfw: false, image: { url: 'https://example.com/rules.png', proxy_url: 'https://media.example.com/rules.png', width: 64, height: 64, description: null, flags: 0 } });
+
+    await mcp.call('set_self_role', { role_id: role('PC').id, group: 'Platform', emoji: icon() });
+    await mcp.call('set_self_role', { role_id: role('EU').id, group: 'Region', emoji: '🇪🇺' });
+    await mcp.call('post_roles_panel', { channel_id: room('roles').id });
+    await setupHoneypot(ordis.ctx, room('trap').id, 'softban');
+    await saveSticky(ordis.ctx, { channelId: room('screenshots').id, title: 'Show your rank', content: `More in <#${room('rules').id}>.`, userId: server.owner.id });
+    await mcp.call('set_activity', { name: 'Eidolon hunt', image_url: 'https://example.com/eidolon.png', channel_id: room('lfg').id });
+    store().toggleXpIgnored(server.guildId, room('lfg').id);
+    server.say(mia, room('lfg'), '/lfg eidolon hunt');
+    await until(() => written(server, room('lfg')).some((m) => server.under(m).length === 3), 'a squad with its buttons');
+    server.deleteMessage(server.owner, await until(() => written(server, room('lfg')).find((m) => /^LFG #1 posted/.test(m.content)), 'the note that would go by itself in a moment'));
+    const board = await text('alerts').send({ embeds: [{ title: 'Alerts' }] });
+    store().updateSettings(server.guildId, { alertsChannelId: room('alerts').id });
+    store().setMeta(boardKey('feed:alerts', room('alerts').id), JSON.stringify({ ids: [board.id], hashes: ['1'], at: 1, checked: 1 }));
+
+    // Previews of links look like cards, too.
+    server.say(mia, room('general'), 'My build: https://example.com/build').embeds.push({ type: 'link', url: 'https://example.com/build', title: 'A build' });
+    await mcp.call('post_message', { channel_id: room('general').id, content: 'News: https://example.com/news' });
+    server.of(room('general')).at(-1)!.embeds.push({ type: 'rich', url: 'https://example.com/news', title: 'The news' });
+    const hook = await text('general').createWebhook({ name: 'Builds' });
+    await hook.send({ embeds: [{ title: 'Build 5' }] });
+    await hook.delete();
+  });
+  after(async () => {
+    await mcp.close();
+    await ordis.stop();
+    await server.close();
+  });
+
+  /** What a restore has to bring back, wherever it is. */
+  async function isBack(): Promise<void> {
+    const [card, ...more] = server.of(room('rules'));
+    assert.deepEqual([card!.author.id, more.length], [server.bot.id, 0]);
+    assert.equal(textOf(card!), `Rules\n${rules().description}\nQuestions\n${rules().value}\nThe Rats Den 69`);
+    assert.equal(card!.embeds[0]!.image.url, 'https://example.com/rules.png');
+
+    const menu = server.of(room('roles'))[0]!;
+    assert.equal(server.of(room('roles')).length, 1);
+    await until(() => server.under(menu).length === 7, 'the reactions under the role menu');
+    assert.deepEqual(server.under(menu).slice(0, 2), ['pc', '🇪🇺']);
+    assert.match(textOf(menu), new RegExp(`Platform\\n${icon()} PC\\nRegion\\n🇪🇺 EU`));
+
+    const shots = server.of(room('screenshots'));
+    assert.deepEqual(shots.map(textOf), [`Show your rank\nMore in <#${room('rules').id}>.\n📌 Pinned by Ordis`]);
+    assert.deepEqual(store().listStickies(server.guildId).map((s) => [s.channelId, s.messageId]), [[room('screenshots').id, shots[0]!.id]]);
+
+    assert.deepEqual(server.of(room('trap')).map((m) => [m.author.id, m.embeds[0]!.title]), [[server.bot.id, '🍯 Do not post in this channel']]);
+    assert.equal(store().getSettings(server.guildId).honeypotChannelId, room('trap').id);
+    assert.deepEqual(store().listActivities(), [{ name: 'Eidolon hunt', imageUrl: 'https://example.com/eidolon.png', channelId: room('lfg').id }]);
+    assert.deepEqual(store().xpIgnoredChannels(server.guildId), [room('lfg').id]);
+    assert.equal(server.webhooks.size, 0);
+  }
+
+  it('are in a backup, without what would be dead or there twice', async () => {
+    const { id } = await mcp.call<{ id: number }>('create_backup', { label: 'cards' });
+    data = JSON.parse(store().getBackupData(server.guildId, id)!) as ServerBackup;
+    const messages = Object.fromEntries(data.channels.map((c) => [c.name, (c.messages ?? []).map((m) => [m.own ? 'Ordis' : m.author, m.content, ...(m.embeds ?? []).map((e) => e.title)])]));
+    assert.deepEqual(messages, {
+      staff: [],
+      rules: [['Ordis', '', 'Rules']],
+      roles: [],
+      trap: [['Ordis', '', '🍯 Do not post in this channel']],
+      screenshots: [],
+      alerts: [],
+      lfg: [['Mia', '/lfg eidolon hunt']],
+      general: [['Mia', 'My build: https://example.com/build'], ['Ordis', 'News: https://example.com/news'], ['Builds', '', 'Build 5']],
+    });
+    const { color, footer } = server.of(room('rules'))[0]!.embeds[0]!;
+    assert.deepEqual(data.channels.find((c) => c.name === 'rules')!.messages![0]!.embeds, [{ title: 'Rules', description: rules().description, color, fields: [{ name: 'Questions', value: rules().value, inline: false }], footer, image: { url: 'https://example.com/rules.png' } }]);
+    assert.deepEqual(data.kept, {
+      roleMenu: {
+        channelId: room('roles').id,
+        roles: [
+          { roleId: role('PC').id, group: 'Platform', label: 'PC', emoji: icon(), description: null, position: 0 },
+          { roleId: role('EU').id, group: 'Region', label: 'EU', emoji: '🇪🇺', description: null, position: 1 },
+        ],
+      },
+      stickies: [{ channelId: room('screenshots').id, title: 'Show your rank', content: `More in <#${room('rules').id}>.`, deleteOthers: false, imageUrl: null, createdBy: server.owner.id }],
+      activities: [{ name: 'Eidolon hunt', imageUrl: 'https://example.com/eidolon.png', channelId: room('lfg').id }],
+      noXp: [room('lfg').id],
+    });
+  });
+
+  it('come back with the channels and roles they name', async () => {
+    for (const name of ['rules', 'roles', 'trap', 'screenshots', 'lfg']) await text(name).delete();
+    await guild().roles.cache.find((r) => r.name === 'PC')!.delete();
+    await guild().emojis.cache.find((e) => e.name === 'pc')!.delete();
+    await until(() => guild().channels.cache.size === 3 && store().listSelfRoles(server.guildId).length === 1, 'Ordis to know of it');
+
+    const { report } = await restore(server, staffRoom, '/backup load 1');
+    assert.match(report, /Roles: 1 recreated · Channels: 5 recreated\nEmojis: 1 · Bans: 0 · Messages re-posted: 3\nPut back: the role menu, a sticky message, the channels without XP\nThe state before this restore is saved as backup #2\.$/);
+    await isBack();
+
+    const menu = server.of(room('roles'))[0]!;
+    server.tap(mia, menu, 'pc');
+    await until(() => server.members.get(mia.id)!.roles.includes(role('PC').id), 'the role from the menu');
+    // It is his own message again, so its text can be changed.
+    await mcp.call('edit_message', { channel_id: room('rules').id, message_id: server.of(room('rules'))[0]!.id, embed: { title: 'New rules' } });
+    assert.equal(textOf(server.of(room('rules'))[0]!), 'New rules');
+  });
+
+  it('stay away when staff removed them, unless everything is reset', async () => {
+    const { id } = await mcp.call<{ id: number }>('create_backup', {});
+    await removeSticky(ordis.ctx, room('screenshots').id);
+    await mcp.call('set_self_role', { role_id: role('EU').id, remove: true });
+    await mcp.call('remove_activity', { name: 'Eidolon hunt' });
+    store().toggleXpIgnored(server.guildId, room('lfg').id);
+    await text('general').delete();
+    await until(() => guild().channels.cache.size === 7, 'Ordis to know of it');
+    const now = () => [store().listStickies(server.guildId).length, store().listSelfRoles(server.guildId).map((r) => r.label), store().listActivities().length, store().xpIgnoredChannels(server.guildId).length, server.of(room('roles')).length];
+
+    const missing = await restore(server, staffRoom, `/backup load ${id}`);
+    assert.match(missing.report, /Channels: 1 recreated/);
+    assert.doesNotMatch(missing.report, /Put back|failed/);
+    assert.deepEqual(now(), [0, ['PC'], 0, 0, 1]);
+
+    const full = await restore(server, staffRoom, `/backup load ${id} full`);
+    assert.match(full.report, /Put back: a sticky message, the pictures of the squads, the channels without XP/);
+    assert.doesNotMatch(full.report, /failed/);
+    assert.deepEqual(now(), [1, ['PC'], 1, 1, 1], 'what he still has stays as it is');
+  });
+
+  it('are set up on another server, where Ordis knows nothing yet', async () => {
+    await mcp.close();
+    await ordis.stop();
+    await server.close();
+    server = await FluxerServer.start();
+    const first = server.addChannel('first');
+    ordis = await start(server);
+    mcp = await connectMcp(ordis);
+    assert.deepEqual([store().listStickies(server.guildId), store().listSelfRoles(server.guildId), store().listActivities()], [[], [], []]);
+
+    await ask(server, first, '/backup import', [{ name: 'backup.json', bytes: Buffer.from(JSON.stringify(data)), type: 'application/json' }]);
+    const { report } = await restore(server, first, '/backup load 1');
+    assert.match(report, /Channels: 8 recreated\n.*Messages re-posted: 6\nPut back: the role menu, a sticky message, the pictures of the squads, the channels without XP\n/);
+    assert.doesNotMatch(report, /failed/);
+    await isBack();
+    assert.match((await restore(server, first, '/backup load 1')).preview, /Nothing is missing/);
     assert.deepEqual(server.refusals, []);
   });
 });
