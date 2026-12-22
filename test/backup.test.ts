@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChannelType, type Guild, OverwriteType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
+import { type Kept, putBack } from '../src/backup/kept.js';
 import { planRestore, restoreBackup } from '../src/backup/restore.js';
 import { BACKUP_VERSION, type ServerBackup, parseBackup, summarize } from '../src/backup/snapshot.js';
 import { Store } from '../src/db.js';
@@ -232,6 +233,28 @@ test('restoreBackup posts cards again: Ordis writes his own himself, everything 
   ]);
   assert.equal(result.messagesPosted, 3);
   assert.deepEqual(result.errors, ['messages in #general: 1 not posted (refused)'], 'one that is refused does not stop the others');
+});
+
+test('putBack takes a clan emblem only where none is known, and never a damaged one', async () => {
+  const good = Buffer.alloc(256, 7).toString('base64');
+  const run = async (fingerprint: string, store = new Store(':memory:')) => {
+    const { guild } = fakeGuild({ roles: [], channels: [] });
+    const kept: Kept = { roleMenu: { channelId: null, roles: [] }, stickies: [], activities: [], noXp: [], emblem: { clanText: 'The Rats Den 69#043', fingerprint } };
+    const result = await restoreBackup(guild, sampleBackup(), { mode: 'missing', bans: false, messages: false }, store);
+    const ctx = { store, config: { DISCORD_GUILD_ID: guild.id }, client: { user: { id: 'ordis' } } };
+    const back = await putBack(ctx as never, guild, { ...sampleBackup(), kept }, { mode: 'missing' }, result);
+    return { back, errors: result.errors, known: store.getSsReference(guild.id) };
+  };
+  const { back, errors, known } = await run(good);
+  assert.deepEqual([back, errors, known?.fingerprint.length], [['the clan emblem for the screenshot roles'], [], 256]);
+
+  // Against a damaged one every member's card would be refused.
+  for (const broken of ['', 'AAAA', 'not base64 at all']) assert.deepEqual(await run(broken), { back: [], errors: ['the clan emblem: it is damaged in the backup'], known: null });
+
+  const own = new Store(':memory:');
+  own.setSsReference(fakeGuild({ roles: [], channels: [] }).guild.id, new Uint8Array(256).fill(9), 'The Rats Den 69#043');
+  const kept = await run(good, own);
+  assert.deepEqual([kept.back, kept.known?.fingerprint[0]], [[], 9]);
 });
 
 test('restoreBackup without administrator rights makes roles without what Ordis may not give, and says so', async () => {

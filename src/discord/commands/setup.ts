@@ -302,11 +302,14 @@ export const setup: Command = {
             return { mime: (file.contentType ?? 'image/png').split(';')[0]!, data: new Uint8Array(await res.arrayBuffer()) };
           }),
         );
-        const learned = await setupSsRoles(ctx, channelId(), references);
+        const { learned, example } = await setupSsRoles(ctx, channelId(), references);
+        const known = ctx.store.getSsReference(guildId)?.clanText;
         const notes = [
           learned?.clanText ? `Learned the clan card of **${learned.clanText}** from ${learned.cards} screenshot${learned.cards === 1 ? '' : 's'}: the emblem and name are kept as a tiny fingerprint.` : null,
           ...(learned?.rows ?? []).map((r) => `Recognized a clan roster row (**${r.name ?? 'name not read'}**, ${r.rank}): rank screenshots in that layout are read.`),
-          learned ? 'No screenshot is saved.' : 'No reference given, so only the clan name is checked, not the emblem.',
+          learned ? 'No screenshot is saved.' : null,
+          example ? `You gave me no profile card, so I learned the emblem of **${example}** from the example card in the guide. If the clan has another emblem in the game by now, run this again with a screenshot of a profile attached: otherwise I turn members away.` : null,
+          !learned?.clanText && !example ? (known ? `I go on comparing with the clan card of **${known}** I learned before.` : 'No reference given, so only the clan name is checked, not the emblem.') : null,
         ];
         await interaction.editReply({
           content: notes.filter(Boolean).join('\n'),

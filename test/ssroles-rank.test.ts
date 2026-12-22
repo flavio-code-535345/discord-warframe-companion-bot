@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { describe, it, after } from 'node:test';
+import { describe, it, after, mock } from 'node:test';
 import { Store } from '../src/db.js';
 import { ocr } from '../src/ssroles/ocr.js';
 import { type OcrLine, parseCard, parseRankRow, parseRankRows, rankFromTitle } from '../src/ssroles/parse.js';
 import { type RoleInfo, isStaffRoleName, masteryOfRoleName, planClanRank, planRoles } from '../src/ssroles/roles.js';
 import { FINGERPRINT_BYTES, bestSimilarity, splitFingerprints } from '../src/ssroles/emblem.js';
-import { learnReferences, ownsName, syncNickname } from '../src/ssroles/service.js';
+import { learnFromExample, learnReferences, ownsName, readWithOcr, syncNickname } from '../src/ssroles/service.js';
 import { renderStickyEmbeds, stickyImages } from '../src/sticky/service.js';
 
 const line = (text: string): OcrLine => ({ text, x0: 0, y0: 0, x1: 100, y1: 20, confidence: 90 });
@@ -162,6 +162,39 @@ describe('two reference pictures', () => {
     assert.ok(bestSimilarity(a, blob) > 0.99);
   });
   after(() => ocr.release());
+});
+
+describe('the example card as the reference', () => {
+  const fresh = (clan = 'The Rats Den 69') => ({ config: { CLAN_NAME: clan, DISCORD_GUILD_ID: 'g' }, store: new Store(':memory:'), client: { user: { id: 'ordis' } } });
+  after(async () => {
+    mock.restoreAll();
+    await ocr.release();
+  });
+
+  it('teaches the emblem where none is known, and a copy of it gets nobody roles', async () => {
+    mock.method(console, 'log', () => {});
+    const c = fresh();
+    assert.equal(await learnFromExample(c as never), 'The Rats Den 69#043');
+    const card = new Uint8Array(readFileSync(new URL('../assets/ss-roles-example.png', import.meta.url)));
+    const { emblemSimilarity, read } = await readWithOcr(card, 'image/png', c.store.getSsReference('g'));
+    assert.ok(emblemSimilarity! > 0.99);
+    assert.deepEqual([read?.reading.clan_text_matches_reference, read?.reading.emblem_matches_reference], [true, true]);
+    assert.equal(c.store.claimSs('g', 'points', '2692721', 'somebody'), 'ordis');
+  });
+
+  it('never takes the place of a card the staff showed', async () => {
+    const c = fresh();
+    c.store.setSsReference('g', new Uint8Array([1, 2, 3]), 'The Rats Den 69#043');
+    assert.equal(await learnFromExample(c as never), null);
+    assert.deepEqual([...c.store.getSsReference('g')!.fingerprint], [1, 2, 3]);
+  });
+
+  it('teaches another clan nothing', async () => {
+    const c = fresh('Another Clan');
+    assert.equal(await learnFromExample(c as never), null);
+    assert.equal(c.store.getSsReference('g'), null);
+    assert.equal(c.store.claimSs('g', 'points', '2692721', 'somebody'), null);
+  });
 });
 
 describe('roster rows on a whole member list or split columns', () => {

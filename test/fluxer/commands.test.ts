@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { after, before, describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { after, before, describe, it, mock } from 'node:test';
 import { MessageReferenceType, PermissionFlagsBits as P } from 'discord.js';
+import { SS_EXAMPLE_PATH } from '../../src/discord/identity.js';
+import { ocr } from '../../src/ssroles/ocr.js';
+import { exampleCard } from '../example-card.js';
 import { type Ordis, answerTo, startOrdis, textOf, written } from './ordis.js';
 import { type Channel, FluxerServer, type Message, type Role, type User, sleep, until } from './server.js';
 
@@ -91,6 +95,21 @@ describe('commands on Fluxer', () => {
     assert.match(textOf(settings), /Bot settings/);
     assert.ok(!isThere(command));
     assert.equal(server.of(staffRoom).length, 0);
+  });
+
+  it('sets up the screenshot roles, and says which clan card he compares with', async () => {
+    const reader = mock.method(ocr, 'recognize', async () => exampleCard);
+    const shots = server.addChannel('screenshots');
+    await until(() => ordis.client.channels.cache.has(shots.id), 'the channel');
+    const setup = async (files: { name: string; bytes: Uint8Array; type: string }[] = []) => textOf(await answerTo(server, owner, () => server.say(owner, staffRoom, `/setup ssroles <#${shots.id}>`, { files })));
+
+    assert.match(await setup(), /^You gave me no profile card, so I learned the emblem of \*\*The Rats Den 69#043\*\* from the example card in the guide\. /);
+    assert.match(await setup(), /^I go on comparing with the clan card of \*\*The Rats Den 69#043\*\* I learned before\.\n/);
+    const shown = await setup([{ name: 'card.png', bytes: readFileSync(SS_EXAMPLE_PATH), type: 'image/png' }]);
+    assert.match(shown, /^Learned the clan card of \*\*The Rats Den 69#043\*\* from 1 screenshot: .*\nNo screenshot is saved\.\n/);
+    assert.equal(reader.mock.callCount(), 2, 'the example once, and the picture he was given');
+    assert.deepEqual(written(server, shots).map((m) => m.embeds[0]!.title), ['🖼️ Get your roles from a screenshot']);
+    reader.mock.restore();
   });
 
   it('refuses a staff command to a member and names the permission', async () => {

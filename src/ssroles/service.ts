@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { EmbedBuilder, type Guild, type GuildMember, type Message, PermissionFlagsBits } from 'discord.js';
 import type { AppContext } from '../context.js';
 import { COLORS } from '../discord/embeds.js';
-import { brandIcon } from '../discord/identity.js';
+import { SS_EXAMPLE_PATH, brandIcon } from '../discord/identity.js';
 import { DANGEROUS } from '../discord/permissions.js';
 import { modLog } from '../moderation/service.js';
 import { normalizeImage } from '../imaging/sniff.js';
@@ -31,7 +32,8 @@ export const ssTimings = { resultTtlMs: 60_000 };
 const FOOTER = 'Your screenshot and this message are removed in a minute. Ordis keeps no copy.';
 /** A message can carry a profile card and a clan roster row together. */
 const MAX_IMAGES = 2;
-/** Mastery points on the example card in assets/ss-roles-example.png (normalized, no separators). */
+/** The example card in assets/ss-roles-example.png is a real one of this clan, with these mastery points (normalized, no separators). */
+const EXAMPLE_CLAN = 'The Rats Den 69';
 const EXAMPLE_POINTS = '2692721';
 
 const lastTry = new Map<string, number>();
@@ -42,7 +44,7 @@ const roleInfos = (guild: Guild): RoleInfo[] =>
     .map((r) => ({ id: r.id, name: r.name, position: r.position, managed: r.managed, dangerous: r.permissions.any(DANGEROUS) }));
 
 /** The example card is public, so its mastery total is reserved for Ordis: posting a copy of it gets nobody roles. */
-const reserveExample = (ctx: AppContext): void => void ctx.store.claimSs(ctx.config.DISCORD_GUILD_ID, 'points', EXAMPLE_POINTS, ctx.client.user!.id);
+export const reserveExample = (ctx: AppContext): void => void ctx.store.claimSs(ctx.config.DISCORD_GUILD_ID, 'points', EXAMPLE_POINTS, ctx.client.user!.id);
 
 /** Clears who has used which in-game name, screenshot and mastery total, so every card is accepted again. */
 export function resetSsClaims(ctx: AppContext, keepExample = false): number {
@@ -517,12 +519,38 @@ export async function learnReferences(ctx: AppContext, images: { mime: string; d
   return { clanText, cards: fingerprints.length, rows };
 }
 
-/** Points screenshot roles at a channel, optionally learns the reference card, and posts the instructions there. */
-export async function setupSsRoles(ctx: AppContext, channelId: string, references: { mime: string; data: Uint8Array }[] = []): Promise<ReferenceResult | null> {
+/**
+ * Without a card from the staff, the emblem and the clan's number are learned from the guide's example card: a data folder that never saw
+ * one (a new bot, a move to another server) would otherwise let every card pass that has the clan's name on it. What is known already
+ * stays, and another clan than the example's learns nothing. Returns the clan's name line when it was learned now. Never throws.
+ */
+export async function learnFromExample(ctx: AppContext): Promise<string | null> {
+  if (norm(ctx.config.CLAN_NAME) !== norm(EXAMPLE_CLAN) || ctx.store.getSsReference(ctx.config.DISCORD_GUILD_ID)) return null;
+  try {
+    const { clanText } = await learnReferences(ctx, [{ mime: 'image/png', data: new Uint8Array(await readFile(SS_EXAMPLE_PATH)) }]);
+    reserveExample(ctx);
+    console.log(`[ssroles] learned the clan emblem of ${clanText} from the example card`);
+    return clanText;
+  } catch (err) {
+    console.error('[ssroles] could not learn the clan emblem from the example card:', err);
+    return null;
+  }
+}
+
+export interface SsRolesSetup {
+  /** What the staff's screenshots taught; null when none was given. */
+  learned: ReferenceResult | null;
+  /** The clan's name line learned from the example card, because no card was given and none was known. */
+  example: string | null;
+}
+
+/** Points screenshot roles at a channel, learns the clan's card from the staff's screenshots or the example, and posts the instructions there. */
+export async function setupSsRoles(ctx: AppContext, channelId: string, references: { mime: string; data: Uint8Array }[] = []): Promise<SsRolesSetup> {
   await getSendableChannel(ctx, channelId);
   assertChannelFree(ctx, { ssRolesChannelId: channelId });
   if (references.some((r) => r.data.length > MAX_IMAGE_BYTES)) throw new UserError('A reference image is over 8 MB.');
   const learned = references.length ? await learnReferences(ctx, references) : null;
+  const example = learned?.clanText ? null : await learnFromExample(ctx);
   ctx.store.updateSettings(ctx.config.DISCORD_GUILD_ID, { ssRolesChannelId: channelId });
   // The example card is public, so its mastery total is reserved for Ordis: posting a copy of the example gets nobody roles.
   reserveExample(ctx);
@@ -539,7 +567,7 @@ export async function setupSsRoles(ctx: AppContext, channelId: string, reference
       'This channel is for clan members only and edited screenshots are rejected. Ordis replies to your screenshot with the result, and a minute later both are deleted; nothing is ever saved. Post a new one after you rank up and your roles are updated.',
     ].join('\n\n'),
   });
-  return learned;
+  return { learned, example };
 }
 
 export function disableSsRoles(ctx: AppContext): void {

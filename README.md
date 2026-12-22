@@ -183,7 +183,7 @@ Message Content intent. `/setup off feature:Honeypot` turns it off.
 
 Ordis snapshots the server: roles (permissions, colors, order), categories and channels (permissions, topics,
 slowmode, voice settings), emojis, bans, server settings and its own setup: which channel is for what, the role menu,
-sticky messages, squad pictures and the channels without XP. Message history is included too when `ENABLE_MESSAGE_CONTENT=true`, with the last 50
+sticky messages, squad pictures, the channels without XP and the clan emblem for the screenshot roles. Message history is included too when `ENABLE_MESSAGE_CONTENT=true`, with the last 50
 messages per channel and the cards Ordis posted (rules, guides, notices). Posts in forums are not included.
 
 | Command (Administrator) | What it does |

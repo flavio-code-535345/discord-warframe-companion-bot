@@ -4,6 +4,8 @@ import type { Activity, SelfRole, Sticky } from '../db.js';
 import { boardMessages } from '../discord/feeds/index.js';
 import { promoPanelRef } from '../discord/promo-codes.js';
 import { postRolesPanel, refreshRolesPanel, rolesPanelRef } from '../selfroles/service.js';
+import { splitFingerprints } from '../ssroles/emblem.js';
+import { reserveExample } from '../ssroles/service.js';
 import { stickyKeeper } from '../sticky/service.js';
 import { type RestoreOptions, type RestoreResult, mentionsNow } from './restore.js';
 import type { ServerBackup } from './snapshot.js';
@@ -23,15 +25,19 @@ export interface Kept {
   activities: Activity[];
   /** The channels where nobody earns XP. */
   noXp: string[];
+  /** What the screenshot roles compare a card with: the clan's name line and the fingerprint of its emblem (base64). */
+  emblem?: { clanText: string; fingerprint: string } | null;
 }
 
 export function keptThings(ctx: AppContext): Kept {
   const guildId = ctx.config.DISCORD_GUILD_ID;
+  const card = ctx.store.getSsReference(guildId);
   return {
     roleMenu: { channelId: rolesPanelRef(ctx)?.channelId ?? null, roles: ctx.store.listSelfRoles(guildId) },
     stickies: ctx.store.listStickies(guildId).map(({ guildId: _guild, messageId: _message, updatedAt: _at, ...sticky }) => sticky),
     activities: ctx.store.listActivities(),
     noXp: ctx.store.xpIgnoredChannels(guildId),
+    emblem: card && { clanText: card.clanText, fingerprint: Buffer.from(card.fingerprint).toString('base64') },
   };
 }
 
@@ -121,6 +127,17 @@ export async function putBack(ctx: AppContext, guild: Guild, backup: ServerBacku
       store.toggleXpIgnored(guild.id, channelMap.get(id)!);
     }
     if (again.length) back.push('the channels without XP');
+  });
+
+  await step('the clan emblem', async () => {
+    // Nobody can take it away on purpose, so it comes back wherever none is known.
+    if (!kept?.emblem || store.getSsReference(guild.id)) return;
+    const fingerprint = new Uint8Array(Buffer.from(kept.emblem.fingerprint, 'base64'));
+    // Compared with a damaged one, every member's card would be refused.
+    if (!splitFingerprints(fingerprint).length) throw new Error('it is damaged in the backup');
+    store.setSsReference(guild.id, fingerprint, kept.emblem.clanText);
+    reserveExample(ctx);
+    back.push('the clan emblem for the screenshot roles');
   });
   return back;
 }

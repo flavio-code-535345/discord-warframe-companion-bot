@@ -27,7 +27,7 @@ import { handleVoiceStateUpdate } from '../lfg/autovc.js';
 import { handleHoneypotMessage } from '../moderation/honeypot.js';
 import { handleLevelMessage } from '../leveling/service.js';
 import { handleRivenMessage } from '../rivens/channel.js';
-import { handleSsMessage } from '../ssroles/service.js';
+import { handleSsMessage, learnFromExample } from '../ssroles/service.js';
 import { stickyKeeper } from '../sticky/service.js';
 import { checkSettings, reportDeletedChannel, reportDeletedRole } from './broken-settings.js';
 import { isClanMember, isDmInteraction, syncDmCommands } from './dm-commands.js';
@@ -114,6 +114,8 @@ export function attachHandlers(ctx: AppContext, fluxer?: Pick<FluxerBot, 'isComm
     await convertPingRoles(ctx).catch((err) => console.error('[ping-roles] the move to DM notifications failed:', err));
     // What was deleted while Ordis was offline: the settings that pointed at it are cleared and the staff are told.
     await checkSettings(ctx).catch((err) => console.error('[settings] the check for deleted channels failed:', err));
+    // The screenshot roles compare the clan emblem; where nobody showed Ordis a card yet, he learns it from his own example.
+    if (ctx.store.getSettings(guild.id).ssRolesChannelId) await learnFromExample(ctx);
   };
 
   client.once(Events.ClientReady, async (ready) => {

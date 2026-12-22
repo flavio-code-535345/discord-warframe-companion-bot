@@ -272,6 +272,7 @@ describe('cards, and what Ordis keeps up himself', () => {
   const guild = () => ordis.client.guilds.cache.get(server.guildId)!;
   const text = (name: string) => guild().channels.cache.get(room(name).id) as TextChannel;
   const store = () => ordis.ctx.store;
+  const emblem = Uint8Array.from({ length: 256 }, (_, i) => i);
   const rules = () => ({ description: `1. Be kind.\n2. Pick your roles in <#${room('roles').id}>.`, value: `Ask <@&${role('PC').id}> ${icon()}` });
 
   before(async () => {
@@ -298,6 +299,7 @@ describe('cards, and what Ordis keeps up himself', () => {
     await saveSticky(ordis.ctx, { channelId: room('screenshots').id, title: 'Show your rank', content: `More in <#${room('rules').id}>.`, userId: server.owner.id });
     await mcp.call('set_activity', { name: 'Eidolon hunt', image_url: 'https://example.com/eidolon.png', channel_id: room('lfg').id });
     store().toggleXpIgnored(server.guildId, room('lfg').id);
+    store().setSsReference(server.guildId, emblem, 'The Rats Den 69#043');
     server.say(mia, room('lfg'), '/lfg eidolon hunt');
     await until(() => written(server, room('lfg')).some((m) => server.under(m).length === 3), 'a squad with its buttons');
     server.deleteMessage(server.owner, await until(() => written(server, room('lfg')).find((m) => /^LFG #1 posted/.test(m.content)), 'the note that would go by itself in a moment'));
@@ -340,6 +342,7 @@ describe('cards, and what Ordis keeps up himself', () => {
     assert.equal(store().getSettings(server.guildId).honeypotChannelId, room('trap').id);
     assert.deepEqual(store().listActivities(), [{ name: 'Eidolon hunt', imageUrl: 'https://example.com/eidolon.png', channelId: room('lfg').id }]);
     assert.deepEqual(store().xpIgnoredChannels(server.guildId), [room('lfg').id]);
+    assert.deepEqual(store().getSsReference(server.guildId), { fingerprint: emblem, clanText: 'The Rats Den 69#043' });
     assert.equal(server.webhooks.size, 0);
   }
 
@@ -370,6 +373,7 @@ describe('cards, and what Ordis keeps up himself', () => {
       stickies: [{ channelId: room('screenshots').id, title: 'Show your rank', content: `More in <#${room('rules').id}>.`, deleteOthers: false, imageUrl: null, createdBy: server.owner.id }],
       activities: [{ name: 'Eidolon hunt', imageUrl: 'https://example.com/eidolon.png', channelId: room('lfg').id }],
       noXp: [room('lfg').id],
+      emblem: { clanText: 'The Rats Den 69#043', fingerprint: Buffer.from(emblem).toString('base64') },
     });
   });
 
@@ -420,13 +424,14 @@ describe('cards, and what Ordis keeps up himself', () => {
     const first = server.addChannel('first');
     ordis = await start(server);
     mcp = await connectMcp(ordis);
-    assert.deepEqual([store().listStickies(server.guildId), store().listSelfRoles(server.guildId), store().listActivities()], [[], [], []]);
+    assert.deepEqual([store().listStickies(server.guildId), store().listSelfRoles(server.guildId), store().listActivities(), store().getSsReference(server.guildId)], [[], [], [], null]);
 
     await ask(server, first, '/backup import', [{ name: 'backup.json', bytes: Buffer.from(JSON.stringify(data)), type: 'application/json' }]);
     const { report } = await restore(server, first, '/backup load 1');
-    assert.match(report, /Channels: 8 recreated\n.*Messages re-posted: 6\nPut back: the role menu, a sticky message, the pictures of the squads, the channels without XP\n/);
+    assert.match(report, /Channels: 8 recreated\n.*Messages re-posted: 6\nPut back: the role menu, a sticky message, the pictures of the squads, the channels without XP, the clan emblem for the screenshot roles\n/);
     assert.doesNotMatch(report, /failed/);
     await isBack();
+    assert.equal(store().claimSs(server.guildId, 'points', '2692721', server.owner.id), server.bot.id, 'the example card gets nobody roles here either');
     assert.match((await restore(server, first, '/backup load 1')).preview, /Nothing is missing/);
     assert.deepEqual(server.refusals, []);
   });

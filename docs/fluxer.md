@@ -208,8 +208,8 @@ Two things every member needs for that:
 
 A server backup taken on Discord can be loaded on Fluxer. It brings the roles with their colours, order and permissions, the categories and
 channels with theirs, the emojis, the last 50 messages of each channel (when the backup has messages), the channels Ordis uses, the role
-menu, the sticky messages, the squads' pictures and the channels without XP. Take a fresh backup for it: one from before 22 December 2026 has no cards (rules and
-guides posted by Ordis), no role menu and no sticky messages.
+menu, the sticky messages, the squads' pictures, the channels without XP and the clan emblem for the screenshot roles. Take a fresh backup
+for it: one from before 22 December 2026 has no cards (rules and guides posted by Ordis), no role menu and no sticky messages.
 
 1. On Discord: `/backup create`, then `/backup download` and save the file.
 2. Give Ordis's role on Fluxer **Administrator**, at least for now. Nobody can hand out rights they don't have.
@@ -221,9 +221,9 @@ cut short, load the backup again: Ordis finds what is there already and goes on 
 
 **What can't come along:** a person has another ID on Fluxer than on Discord. So members and the roles they have, bans and permissions of
 single people stay behind, and so does what Ordis knows about members: in-game names, trackers, wishlists, levels, birthdays, warnings and
-reminders. Settings from the panel's Config page also have to be made again, because the new bot has its own data, and so does the clan
-emblem for the screenshot roles (`/setup ssroles` with a screenshot of a profile). Posts in forums stay behind too. Pictures and files
-people uploaded come along as links to Discord, which stop working after about a day: save what you want to keep.
+reminders. Settings from the panel's Config page also have to be made again, because the new bot has its own data. Posts in
+forums stay behind too. Pictures and files people uploaded come along as links to Discord, which stop working after about a day: save what
+you want to keep.
 
 ## Good to know
 

@@ -6,8 +6,10 @@ import { INVITE_PERMISSIONS } from '../../src/fluxer/invite.js';
 import { jobs, registerJobs } from '../../src/jobs.js';
 import { claimData } from '../../src/platform.js';
 import type { RivenCrawler } from '../../src/rivens/crawler.js';
+import { ocr } from '../../src/ssroles/ocr.js';
+import { exampleCard } from '../example-card.js';
 import { type Ordis, answerTo, settled, startOrdis, textOf, written } from './ordis.js';
-import { FluxerServer, until } from './server.js';
+import { FluxerServer, sleep, until } from './server.js';
 
 /** Coming up, staying connected and coming back. */
 describe('connecting to Fluxer', () => {
@@ -132,6 +134,29 @@ describe('connecting to Fluxer', () => {
     old.setMeta('lifecycle_state', 'stopped');
     assert.match(claimData(old, 'fluxer')!, /Discord/);
     assert.equal(claimData(old, 'discord'), null);
+  });
+
+  it('learns the clan emblem from his example card, once, when the screenshot roles are on and he knows none', async () => {
+    server = await FluxerServer.start();
+    const reader = mock.method(ocr, 'recognize', async () => exampleCard);
+    const shots = server.addChannel('screenshots');
+    ordis = await startOrdis(server);
+    const { store } = ordis.ctx;
+    const known = () => store.getSsReference(server.guildId);
+    await sleep(150);
+    assert.deepEqual([known(), reader.mock.callCount()], [null, 0], 'nothing to compare while they are off');
+
+    // As after a move from another server with a backup that has no emblem: the setting is there, the emblem isn't.
+    await ordis.stop();
+    ordis = await startOrdis(server, { after: ordis, prepare: () => store.updateSettings(server.guildId, { ssRolesChannelId: shots.id }) });
+    assert.equal((await until(known, 'the emblem')).clanText, 'The Rats Den 69#043');
+    await until(() => store.claimSs(server.guildId, 'points', '2692721', server.owner.id) === server.bot.id, 'the example card to be his');
+
+    await ordis.stop();
+    ordis = await startOrdis(server, { after: ordis });
+    await sleep(150);
+    assert.equal(reader.mock.callCount(), 1);
+    assert.deepEqual(server.refusals, []);
   });
 
   it('tells the staff about a channel that was deleted while he was away', async () => {
