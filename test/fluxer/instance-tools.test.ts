@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { PermissionFlagsBits as P } from 'discord.js';
+import { adminTraitJob } from '../../src/fluxer/admin-trait.js';
 import { configureWorldState } from '../../src/warframe/worldstate.js';
 import { type McpTools, type Ordis, connectMcp, startOrdis } from './ordis.js';
-import { type Channel, FluxerServer, type User } from './server.js';
+import { type Channel, FluxerServer, type User, until } from './server.js';
 
 /** Every permission the tools use. */
-const ALL = ['instance:config:view', 'instance:config:update', 'instance:limit_config:view', 'instance:limit_config:update', 'registration:review', 'user:lookup', 'report:view', 'report:resolve'];
+const ALL = [
+  'instance:config:view', 'instance:config:update', 'instance:limit_config:view', 'instance:limit_config:update', 'registration:review', 'user:lookup', 'user:update:traits',
+  'report:view', 'report:resolve',
+];
 const TOOLS = [
-  'get_fluxer_instance', 'update_fluxer_instance', 'get_fluxer_limits', 'update_fluxer_limits', 'list_fluxer_signups', 'review_fluxer_signup', 'find_fluxer_user', 'list_fluxer_reports',
-  'resolve_fluxer_report',
+  'get_fluxer_instance', 'update_fluxer_instance', 'get_fluxer_limits', 'update_fluxer_limits', 'sync_fluxer_admin_trait', 'list_fluxer_signups', 'review_fluxer_signup',
+  'find_fluxer_user', 'list_fluxer_reports', 'resolve_fluxer_report',
 ];
 const MiB = 1024 * 1024;
 
@@ -20,6 +25,7 @@ describe('the MCP tools for the Fluxer instance itself', () => {
   let mcp: McpTools;
   let general: Channel;
   let mia: User;
+  let fullKey: string;
 
   before(async () => {
     configureWorldState({ enabled: false });
@@ -28,7 +34,8 @@ describe('the MCP tools for the Fluxer instance itself', () => {
     mia = server.addMember('mia', { user: { global_name: 'Mia' } });
     // Ordis starts without a key; the connection below gets one with every permission.
     ordis = await startOrdis(server);
-    mcp = await connectMcp(ordis, { FLUXER_ADMIN_KEY: server.addAdminKey(...ALL) });
+    fullKey = server.addAdminKey(...ALL);
+    mcp = await connectMcp(ordis, { FLUXER_ADMIN_KEY: fullKey });
   });
   after(async () => {
     await mcp.close();
@@ -50,6 +57,7 @@ describe('the MCP tools for the Fluxer instance itself', () => {
         ['update_fluxer_instance', { changes: { registration: { mode: 'approval' } }, confirm: true }],
         ['get_fluxer_limits', {}],
         ['update_fluxer_limits', { changes: { max_attachment_file_size: 25 * MiB }, confirm: true }],
+        ['sync_fluxer_admin_trait', { confirm: true }],
         ['list_fluxer_signups', {}],
         ['review_fluxer_signup', { user_id: mia.id, decision: 'approve' }],
         ['find_fluxer_user', { query: 'mia' }],
@@ -120,7 +128,9 @@ describe('the MCP tools for the Fluxer instance itself', () => {
     const all = await mcp.call<Json>('get_fluxer_limits');
     assert.deepEqual(all.rules.map((r: Json) => r.id), ['default']);
     const limits = all.rules[0].limits;
-    assert.deepEqual(Object.keys(limits), ['max_attachment_file_size', 'max_bot_attachment_file_size', 'max_message_length', 'max_screen_share_resolution', 'feature_higher_video_quality']);
+    assert.deepEqual(Object.keys(limits), [
+      'max_attachments_per_message', 'max_attachment_file_size', 'max_bot_attachment_file_size', 'max_message_length', 'max_screen_share_resolution', 'feature_higher_video_quality',
+    ]);
     assert.deepEqual(limits.max_attachment_file_size, { value: 500 * MiB, size: '500 MiB', label: 'Max Attachment File Size' });
     assert.deepEqual(limits.feature_higher_video_quality, { value: 1, label: 'Higher Video Quality', toggle: true });
     const one = await mcp.call<Json>('get_fluxer_limits', { keys: ['max_attachment_file_size'] });
@@ -174,6 +184,93 @@ describe('the MCP tools for the Fluxer instance itself', () => {
     assert.equal(server.admin.limits.rules[0]!.limits.max_attachment_file_size, 25 * MiB);
   });
 
+  it('add a rule for the people with a trait, and refuse a rule Fluxer would drop', async () => {
+    try {
+      const added = await mcp.call<Json>('update_fluxer_limits', {
+        rule: 'admins', traits: ['community_admin'], changes: { max_attachments_per_message: 10, max_attachment_file_size: 25 * MiB }, confirm: true,
+      });
+      assert.equal(added.created, true);
+      assert.deepEqual(added.traits, ['community_admin']);
+      assert.deepEqual(added.changed.max_attachments_per_message, { label: 'Max Attachments per Message', before: { value: null }, now: { value: 10 } });
+      assert.deepEqual(server.admin.limits.traitDefinitions, ['community_admin']);
+      assert.deepEqual(server.admin.limits.rules.find((r) => r.id === 'admins'), {
+        id: 'admins', filters: { traits: ['community_admin'] }, limits: { max_attachments_per_message: 10, max_attachment_file_size: 25 * MiB },
+      });
+      // Later it is changed without traits; other traits are refused.
+      const changed = await mcp.call<Json>('update_fluxer_limits', { rule: 'admins', changes: { max_attachments_per_message: 5 }, confirm: true });
+      assert.equal(changed.created, undefined);
+      assert.equal(server.admin.limits.rules.find((r) => r.id === 'admins')!.limits.max_attachments_per_message, 5);
+      const one = { max_attachments_per_message: 1 };
+      assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'admins', traits: ['vip'], changes: one, confirm: true }), /The rule admins is already there, for the traits community_admin: leave traits out/);
+      assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'paid', traits: ['premium'], changes: one, confirm: true }), /drops a rule for the trait premium/);
+      assert.match(await mcp.refuse('update_fluxer_limits', { rule: 'Big Ones', traits: ['vip'], changes: one, confirm: true }), /A new rule needs a name of lowercase letters/);
+      assert.match(
+        await mcp.refuse('update_fluxer_limits', { rule: 'vips', changes: one, confirm: true }),
+        /No rule is called vips\. There are: default, admins\. To add a rule for the people with a trait, give traits as well\./,
+      );
+    } finally {
+      server.admin.limits.rules = server.admin.limits.rules.filter((r) => r.id !== 'admins');
+      server.admin.limits.traitDefinitions = [];
+    }
+  });
+
+  it("keep the admins' trait on exactly the community's admins once a rule needs it, and leave other traits alone", async () => {
+    const king = server.addRole('Rat King', { permissions: P.Administrator });
+    const rat = server.addMember('rat', { roles: [king.id] });
+    const guild = ordis.client.guilds.cache.first()!;
+    await until(() => guild.members.cache.has(rat.id) && guild.roles.cache.has(king.id), 'the member and the role');
+    const hasKing = () => guild.members.cache.get(rat.id)?.roles.cache.has(king.id) === true;
+    const traitCalls = () => adminCalls('PUT').filter((r) => r.path.endsWith('/traits')).length;
+    const ids = (people: Json[]) => people.map((p) => p.id).sort();
+    const admins = [server.owner.id, server.bot.id, rat.id].sort();
+    const job = (key: string) => adminTraitJob({ ...ordis.ctx, config: { ...ordis.ctx.config, FLUXER_ADMIN_KEY: key } });
+    try {
+      // Without a rule for the trait, Ordis leaves it alone.
+      const idle = await mcp.call<Json>('sync_fluxer_admin_trait', { confirm: true });
+      assert.equal(idle.ruleExists, false);
+      assert.match(idle.note, /No limit rule uses the trait community_admin/);
+      assert.equal(traitCalls(), 0);
+
+      server.admin.traits.set(rat.id, ['beta']);
+      // Given by hand to someone who is no admin: Ordis never gave it, so it stays.
+      server.admin.traits.set(mia.id, ['community_admin']);
+      await mcp.call('update_fluxer_limits', { rule: 'admins', traits: ['community_admin'], changes: { max_attachments_per_message: 10 }, confirm: true });
+      const first = await mcp.call<Json>('sync_fluxer_admin_trait', { confirm: true });
+      assert.equal(first.ruleExists, true);
+      assert.deepEqual(ids(first.admins), admins, 'the owner, Ordis and the member with an administrator role');
+      assert.deepEqual(ids(first.added), admins);
+      assert.deepEqual(first.removed, []);
+      assert.deepEqual(server.admin.traits.get(rat.id), ['beta', 'community_admin'], 'the other traits go back as they were');
+      assert.deepEqual(server.admin.traits.get(mia.id), ['community_admin']);
+      const written = traitCalls();
+      const again = await mcp.call<Json>('sync_fluxer_admin_trait', { confirm: true });
+      assert.deepEqual([again.added, again.removed], [[], []]);
+      assert.equal(traitCalls(), written, 'nobody is written to when nothing changes');
+
+      // Whoever loses the role loses the trait, and keeps the others.
+      server.setRoles(rat.id, []);
+      await until(() => !hasKing(), 'the role taken away');
+      const demoted = await mcp.call<Json>('sync_fluxer_admin_trait', { confirm: true });
+      assert.deepEqual(ids(demoted.removed), [rat.id]);
+      assert.deepEqual(server.admin.traits.get(rat.id), ['beta']);
+
+      // The job does the same: quiet while the key may not read the limits, failing when it may not set traits.
+      server.setRoles(rat.id, [king.id]);
+      await until(hasKing, 'the role given back');
+      await job(server.addAdminKey('user:lookup', 'user:update:traits'));
+      assert.deepEqual(server.admin.traits.get(rat.id), ['beta']);
+      await job(fullKey);
+      assert.deepEqual(server.admin.traits.get(rat.id), ['beta', 'community_admin']);
+      server.setRoles(rat.id, []);
+      await until(() => !hasKing(), 'the role taken away again');
+      await assert.rejects(job(server.addAdminKey('instance:limit_config:view', 'user:lookup')), /lacks the permission user:update:traits/);
+    } finally {
+      server.admin.limits.rules = server.admin.limits.rules.filter((r) => r.id !== 'admins');
+      server.admin.limits.traitDefinitions = [];
+      server.admin.traits.clear();
+    }
+  });
+
   it('show the sign-ups that wait without their address, and decide only about those', async () => {
     assert.deepEqual((await mcp.call<Json>('list_fluxer_signups')).waiting, []);
     const nyx = server.addSignup('nyx', { global_name: 'Nyx' });
@@ -204,6 +301,7 @@ describe('the MCP tools for the Fluxer instance itself', () => {
   });
 
   it('look people up without anything private', async () => {
+    const from = adminCalls('GET').length;
     const byName = await mcp.call<Json>('find_fluxer_user', { query: 'Mia' });
     assert.equal(byName.total, 1);
     const { lastActiveAt, ...rest } = byName.users[0];
@@ -217,6 +315,7 @@ describe('the MCP tools for the Fluxer instance itself', () => {
     assert.equal((await mcp.call<Json>('find_fluxer_user', { query: server.bot.id })).users[0].bot, true);
     assert.deepEqual(
       adminCalls('GET')
+        .slice(from)
         .filter((r) => r.path === '/admin/users')
         .map((r) => r.query),
       [

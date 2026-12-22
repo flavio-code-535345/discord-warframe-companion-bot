@@ -136,14 +136,25 @@ approval, people and reports. It needs an admin key:
 
 1. In Fluxer's admin panel (`/admin` on your instance's address), open **Admin API Keys** and create a key for Ordis.
 2. Tick `instance:config:view`, `instance:config:update`, `instance:limit_config:view`, `instance:limit_config:update`,
-   `registration:review`, `user:lookup`, `report:view` and `report:resolve`, and nothing else. An expiry date is optional.
+   `registration:review`, `user:lookup`, `user:update:traits`, `report:view` and `report:resolve`, and nothing else. An expiry date is optional.
 3. Put the key (it starts with `fa_`) into the bot's `FLUXER_ADMIN_KEY` and restart him.
 
-The tools are `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `list_fluxer_signups`,
-`review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
+The tools are `get_fluxer_instance`, `update_fluxer_instance`, `get_fluxer_limits`, `update_fluxer_limits`, `sync_fluxer_admin_trait`,
+`list_fluxer_signups`, `review_fluxer_signup`, `find_fluxer_user`, `list_fluxer_reports` and `resolve_fluxer_report`. They never set a secret (passwords, client secrets, API keys: type those into the
 admin panel yourself), never show an e-mail address, a birthday or an IP, and can't delete or ban anyone. A key can do only what is
 ticked for it, and Fluxer lets no key make keys or hand out rights. Whoever has the bot's `MCP_AUTH_TOKEN` can use these tools, so keep
 that token as safe as the key.
+
+**Uploads for the admins only.** A limit of the instance counts everywhere, direct messages included, and above a channel's permissions.
+Fluxer applies a rule for a trait only to raise a limit above the default rule, so the admins keep uploads like this:
+
+1. Add a rule `admins` for the trait `community_admin` with the normal values (`update_fluxer_limits` with `traits`), e.g.
+   `max_attachments_per_message` 10 and `max_attachment_file_size` 26214400 (25 MiB).
+2. Run `sync_fluxer_admin_trait`: Ordis gives the trait to the community's admins (the members whose roles give Administrator, the owner
+   and himself) and, every 10 minutes after that, to whoever becomes one, and takes it from whoever stops being one. A trait someone was
+   given by hand stays.
+3. Only then set both limits to 0 in the rule `default`: everyone else can no longer upload, and Fluxer refuses a file before it is
+   stored. Screenshots for the screenshot roles and the riven channel stop working for members too.
 
 ## How it works for members
 

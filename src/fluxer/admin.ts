@@ -20,6 +20,7 @@ export const ADMIN_PERMISSIONS = {
   'instance:limit_config:update': 'change the limits',
   'registration:review': 'see and decide the sign-ups that wait for approval',
   'user:lookup': 'look people up',
+  'user:update:traits': "give people a trait (Ordis keeps one on the community's admins)",
   'report:view': 'read reports',
   'report:resolve': 'resolve reports',
 } as const;
@@ -39,12 +40,23 @@ export interface AdminRequest {
   method: 'GET' | 'PATCH' | 'PUT';
   /** The route below the API's address, e.g. /admin/instance/config. */
   route: string;
-  query?: Record<string, string | number | undefined>;
+  /** A list is sent as the parameter repeated (user_id=1&user_id=2). */
+  query?: Record<string, string | number | readonly string[] | undefined>;
   body?: unknown;
   /** The permission the route needs: named when the key lacks it. */
   needs: AdminPermission;
   /** A 404 answers null instead of failing (a lookup that found nobody). */
   missingIsNull?: boolean;
+}
+
+/** Fluxer refused because the key lacks a permission: a job can tell "not set up for this" from a real failure. */
+export class MissingAdminPermission extends UserError {
+  constructor(
+    readonly permission: AdminPermission,
+    said: string,
+  ) {
+    super(`The admin key lacks the permission ${permission} (to ${ADMIN_PERMISSIONS[permission]}): tick it for the key under Admin API Keys in Fluxer's admin panel. Fluxer said: ${said}`);
+  }
 }
 
 const short = (text: string): string => {
@@ -72,9 +84,7 @@ function refusal(res: Response, data: unknown, needs: AdminPermission): UserErro
     return new UserError("Fluxer refused the admin key (FLUXER_ADMIN_KEY): it is wrong, expired or revoked, or its owner may no longer sign in. Make a new one under Admin API Keys in Fluxer's admin panel.");
   }
   // Only Fluxer's own answer means the key lacks a permission: a 403 page of something in front of the instance does not.
-  if (res.status === 403 && code === 'MISSING_ACL') {
-    return new UserError(`The admin key lacks the permission ${needs} (to ${ADMIN_PERMISSIONS[needs]}): tick it for the key under Admin API Keys in Fluxer's admin panel. Fluxer said: ${said}`);
-  }
+  if (res.status === 403 && code === 'MISSING_ACL') return new MissingAdminPermission(needs, said);
   if (res.status === 429) {
     const wait = Number(res.headers.get('retry-after'));
     return new UserError(`Fluxer is holding back admin requests for now${wait > 0 ? `: try again in ${Math.ceil(wait)} s` : ''}.`);
@@ -87,7 +97,10 @@ function refusal(res: Response, data: unknown, needs: AdminPermission): UserErro
 export async function adminRequest<T>(key: string | undefined, req: AdminRequest): Promise<T> {
   if (!key) throw new UserError(NO_ADMIN_KEY);
   const url = new URL(`${platform().api}${req.route}`);
-  for (const [name, value] of Object.entries(req.query ?? {})) if (value !== undefined) url.searchParams.set(name, String(value));
+  for (const [name, value] of Object.entries(req.query ?? {})) {
+    if (Array.isArray(value)) for (const one of value) url.searchParams.append(name, String(one));
+    else if (value !== undefined) url.searchParams.set(name, String(value));
+  }
   let res: Response;
   try {
     res = await fetch(url, {

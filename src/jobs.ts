@@ -13,6 +13,7 @@ import { VOICE_XP_MS, awardVoiceXp } from './leveling/service.js';
 import { SWEEP_INTERVAL_MS, sweepVoice } from './lfg/voice.js';
 import { RIVEN_FIRST_MS, type RivenCrawler } from './rivens/crawler.js';
 import { RIVEN_WATCH_MS, checkRivenWatches } from './rivens/watch.js';
+import { adminTraitJob } from './fluxer/admin-trait.js';
 import type { FluxerBot } from './fluxer/index.js';
 import { type JobFn, Scheduler } from './scheduler.js';
 import { BARO_PRICE_MS, priceBaroStock } from './warframe/baro.js';
@@ -82,7 +83,11 @@ export function registerJobs(ctx: AppContext, parts: { rivenCrawler: RivenCrawle
     );
   // On Fluxer: messages that were only for a moment, and the controls of old private answers (src/fluxer/).
   const { fluxer } = parts;
-  if (fluxer) jobs.every('fluxer-tidy', 5 * MIN, () => fluxer.tidy(), { firstMs: 10_000 });
+  if (fluxer) {
+    jobs.every('fluxer-tidy', 5 * MIN, () => fluxer.tidy(), { firstMs: 10_000 });
+    // The trait that gives the community's admins what the instance's limits take from everyone else (src/fluxer/admin-trait.ts).
+    jobs.every('fluxer-admin-trait', 10 * MIN, onServer(() => adminTraitJob(ctx)), { firstMs: 45_000 });
+  }
   const wiki = parts.wikiCrawler;
   if (wiki) jobs.every('wiki-index', WIKI_CHECK_MS, () => wiki.maybeRefresh(), { firstMs: WIKI_FIRST_MS });
   return jobs;

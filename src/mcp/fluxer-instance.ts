@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { UserError } from '../errors.js';
 import { type AdminPermission, adminRequest } from '../fluxer/admin.js';
+import { ADMIN_TRAIT, syncAdminTrait } from '../fluxer/admin-trait.js';
 import { platform } from '../platform.js';
 import { READ_ONLY, snowflake, tool } from './util.js';
 
@@ -19,6 +20,7 @@ const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' 
 /** A text from Fluxer, or null: cut to a length, so an odd answer can't flood the result. */
 const text = (v: unknown, max = 200): string | null => (typeof v === 'string' && v ? (v.length > max ? `${v.slice(0, max - 1)}…` : v) : null);
 const list = (v: unknown): Json[] => (Array.isArray(v) ? v.filter(isObject) : []);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 /** name#0042, as Fluxer's app writes a person. */
 const tagOf = (username: unknown, discriminator: unknown): string | null => {
@@ -279,15 +281,21 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
     'update_fluxer_limits',
     {
       title: 'Change the Fluxer instance limits',
-      description: `Changes limits of the Fluxer instance for everyone a rule covers, e.g. {"max_attachment_file_size": 26214400} in the rule "default" (sizes in bytes: 25 MiB = 26214400; a toggle is 0 or 1). Read them first with get_fluxer_limits. A limit changed here keeps its value when the premium model changes. A bot gets the lower of max_attachment_file_size and max_bot_attachment_file_size. Tell the user exactly what will change and get their OK, then call with confirm: true. ${needs('instance:limit_config:view', 'instance:limit_config:update')}`,
+      description: `Changes limits of the Fluxer instance for everyone a rule covers, e.g. {"max_attachment_file_size": 26214400} in the rule "default" (sizes in bytes: 25 MiB = 26214400; a toggle is 0 or 1). Read them first with get_fluxer_limits. A limit changed here keeps its value when the premium model changes. A bot gets the lower of max_attachment_file_size and max_bot_attachment_file_size. A rule that doesn't exist yet is added for the people with the traits given: such a rule can only raise a limit above the default rule (Fluxer takes the higher value), so to give some people more than everyone, lower the default and add a rule for their trait. Ordis keeps the trait "${ADMIN_TRAIT}" on the community's admins (sync_fluxer_admin_trait). Tell the user exactly what will change and get their OK, then call with confirm: true. ${needs('instance:limit_config:view', 'instance:limit_config:update')}`,
       inputSchema: {
         rule: z.string().min(1).max(64).optional().describe('The rule to change; "default" when left out'),
         changes: z.record(z.string().regex(/^[a-z_]{1,60}$/), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)).describe('The limits to set, by name, with their new values'),
+        traits: z
+          .array(z.string().regex(/^[a-z0-9_.:-]{1,64}$/))
+          .min(1)
+          .max(5)
+          .optional()
+          .describe(`Only to add a rule: the traits a person needs for it, e.g. ["${ADMIN_TRAIT}"]`),
         confirm: z.literal(true),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    tool(async ({ rule, changes }) => {
+    tool(async ({ rule, changes, traits }) => {
       const ruleId = rule ?? 'default';
       const names = Object.keys(changes);
       if (!names.length) throw new UserError('Nothing to change: give at least one limit with its new value.');
@@ -307,25 +315,42 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
       // Fluxer takes the limits back only as the whole list: every rule goes back as it was, in the form its schema gives a rule
       // (id, filters, limits; what the answer adds, like modifiedFields, stays out), with the changes in the one asked for. Fluxer
       // stores only the limits that differ from its own defaults, so sending the others back marks none of them as changed.
-      const rules = rulesOf(answer).map((r) => ({ id: r.id, ...(isObject(r.filters) ? { filters: structuredClone(r.filters) } : {}), limits: { ...limitsOf(r) } }));
-      const target = rules.find((r) => r.id === ruleId);
+      const rules: { id: unknown; filters?: Json; limits: Json }[] = rulesOf(answer).map((r) => ({
+        id: r.id,
+        ...(isObject(r.filters) ? { filters: structuredClone(r.filters) } : {}),
+        limits: { ...limitsOf(r) },
+      }));
+      const definitions = isObject(answer.limit_config) ? strings(answer.limit_config.traitDefinitions) : [];
+      let target = rules.find((r) => r.id === ruleId);
+      const created = !target;
       if (!target) {
         const ids = rules.map((r) => text(r.id, 64)).filter(Boolean);
-        throw new UserError(`No rule is called ${ruleId}. There are: ${ids.join(', ') || 'none'}.`);
+        if (!traits) throw new UserError(`No rule is called ${ruleId}. There are: ${ids.join(', ') || 'none'}. To add a rule for the people with a trait, give traits as well.`);
+        if (!/^[a-z0-9_-]{1,64}$/.test(ruleId)) throw new UserError('A new rule needs a name of lowercase letters, digits, _ and -, e.g. "admins".');
+        // In the premium model "everyone" Fluxer drops every rule for the trait premium without a word.
+        if (traits.includes('premium')) throw new UserError('Fluxer drops a rule for the trait premium in the premium model "everyone": pick another trait.');
+        target = { id: ruleId, filters: { traits: [...traits] }, limits: {} };
+        rules.push(target);
+        for (const t of traits) if (!definitions.includes(t)) definitions.push(t);
+      } else if (traits) {
+        const has = strings(isObject(target.filters) ? target.filters.traits : undefined);
+        if (has.length !== traits.length || !traits.every((t) => has.includes(t))) {
+          throw new UserError(`The rule ${ruleId} is already there${has.length ? `, for the traits ${has.join(', ')}` : ''}: leave traits out to change its limits.`);
+        }
       }
-      const traits = isObject(answer.limit_config) && Array.isArray(answer.limit_config.traitDefinitions) ? answer.limit_config.traitDefinitions : [];
       const before = target.limits;
       target.limits = { ...before, ...changes };
       const after = await call<LimitAnswer>({
         method: 'PUT',
         route: '/admin/limit-config',
-        body: { limit_config: { traitDefinitions: traits, rules } },
+        body: { limit_config: { traitDefinitions: definitions, rules } },
         needs: 'instance:limit_config:update',
       });
       const now = limitsOf(rulesOf(after).find((r) => r.id === ruleId));
       const notReflected = names.filter((k) => now[k] !== changes[k]);
       return {
         rule: ruleId,
+        ...(created ? { created: true, traits } : {}),
         changed: Object.fromEntries(
           names.map((k) => {
             const meta = metaOf(answer, k);
@@ -334,6 +359,33 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
         ),
         ...(notReflected.length ? { notReflected, note: 'These limits do not read back as they were sent: check with get_fluxer_limits.' } : {}),
       };
+    }),
+  );
+
+  server.registerTool(
+    'sync_fluxer_admin_trait',
+    {
+      title: "Give the community's admins their trait now",
+      description: `Ordis keeps the trait "${ADMIN_TRAIT}" on exactly the community's admins (the members whose roles give Administrator, the owner and Ordis himself) once a limit rule of the instance uses that trait: the fluxer-admin-trait job does it every 10 minutes, this does it now and says who got it and who lost it. With the default rule at 0 files (max_attachments_per_message, max_attachment_file_size) and a rule for this trait at the normal values, only the admins may upload, in DMs too. ${needs('instance:limit_config:view', 'user:lookup', 'user:update:traits')}`,
+      inputSchema: { confirm: z.literal(true) },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    tool(async () => {
+      const guild = ctx.client.guilds.cache.get(ctx.config.DISCORD_GUILD_ID);
+      if (!guild) throw new UserError('Ordis is not in the community yet.');
+      const result = await syncAdminTrait(ctx, guild);
+      if (!result.rule) {
+        return {
+          trait: ADMIN_TRAIT,
+          ruleExists: false,
+          note: `No limit rule uses the trait ${ADMIN_TRAIT}, so Ordis leaves it alone. Add one with update_fluxer_limits (a new rule with traits ["${ADMIN_TRAIT}"]).`,
+        };
+      }
+      const who = (id: string) => {
+        const member = guild.members.cache.get(id);
+        return { id, name: member ? member.displayName : null };
+      };
+      return { trait: ADMIN_TRAIT, ruleExists: true, admins: result.admins.map(who), added: result.added.map(who), removed: result.removed.map(who) };
     }),
   );
 

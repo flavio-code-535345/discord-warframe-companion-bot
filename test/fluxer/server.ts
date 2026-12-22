@@ -97,6 +97,8 @@ export interface Request {
 interface Call extends Omit<Request, 'status' | 'answer' | 'files'> {
   /** The Authorization header: the bot's token, or that of a person who logged in on the panel. */
   auth: string;
+  /** The query with its repeated parameters (`query` keeps the last of each). */
+  search: URLSearchParams;
   files: Upload[];
   params: string[];
 }
@@ -262,6 +264,7 @@ export interface ServerOptions {
 
 /** Some of Fluxer's limits as its admin API describes them (fluxer-constants' LimitConfigMetadata): real names, labels, units and ranges. */
 const LIMIT_METADATA: Record<string, Json> = {
+  max_attachments_per_message: { key: 'max_attachments_per_message', label: 'Max Attachments per Message', description: 'Maximum number of attachments per message.', category: 'files', scope: 'both', isToggle: false, unit: 'count' },
   max_attachment_file_size: { key: 'max_attachment_file_size', label: 'Max Attachment File Size', description: 'Maximum size of each attachment file.', category: 'files', scope: 'both', isToggle: false, unit: 'bytes' },
   max_bot_attachment_file_size: { key: 'max_bot_attachment_file_size', label: 'Max Bot Attachment File Size', description: 'Maximum size of each attachment file of a bot.', category: 'files', scope: 'both', isToggle: false, unit: 'bytes', min: 0 },
   max_message_length: { key: 'max_message_length', label: 'Max Message Length', description: 'Maximum length of a message.', category: 'messages', scope: 'user', isToggle: false, unit: 'count' },
@@ -270,7 +273,7 @@ const LIMIT_METADATA: Record<string, Json> = {
 };
 /** Their values in the premium model "everyone", where one rule is for everyone. */
 const LIMIT_DEFAULTS: Record<string, number> = {
-  max_attachment_file_size: 500 * 1024 * 1024, max_bot_attachment_file_size: 50 * 1024 * 1024, max_message_length: 4000, max_screen_share_resolution: 720, feature_higher_video_quality: 1,
+  max_attachments_per_message: 10, max_attachment_file_size: 500 * 1024 * 1024, max_bot_attachment_file_size: 50 * 1024 * 1024, max_message_length: 4000, max_screen_share_resolution: 720, feature_higher_video_quality: 1,
 };
 
 /**
@@ -283,6 +286,8 @@ export interface AdminState {
   config: Json;
   /** The limits (Limit Config in the admin panel): rules with a number for each limit, always sent back as the whole list. */
   limits: { traitDefinitions: string[]; rules: { id: string; filters?: Json; limits: Record<string, number> }[] };
+  /** The traits of people, by user ID (a limit rule can be for the people with a trait). */
+  traits: Map<string, string[]>;
   signups: Json[];
   decisions: { userId: string; status: string }[];
   reports: Json[];
@@ -348,7 +353,10 @@ export class FluxerServer {
     this.token = `${this.bot.id}.secret`;
     if (options.invited !== false) this.letIn(options.permissions);
     this.defineRoutes();
-    this.admin = { keys: new Map(), config: this.instanceConfig(), limits: { traitDefinitions: [], rules: [{ id: 'default', limits: { ...LIMIT_DEFAULTS } }] }, signups: [], decisions: [], reports: [] };
+    this.admin = {
+      keys: new Map(), config: this.instanceConfig(), limits: { traitDefinitions: [], rules: [{ id: 'default', limits: { ...LIMIT_DEFAULTS } }] }, traits: new Map(), signups: [],
+      decisions: [], reports: [],
+    };
     this.defineAdminRoutes();
     this.http = createServer((req, res) => void this.answer(req, res));
     // The gateway sits at a path, as on a self-hosted instance (wss://<host>/gateway): a client that drops the path is refused.
@@ -465,6 +473,11 @@ export class FluxerServer {
     this.roles.set(role.id, role);
     this.dispatch('GUILD_ROLE_CREATE', { guild_id: this.guildId, role });
     return role;
+  }
+
+  /** An admin gives a member exactly these roles, in the app. */
+  setRoles(userId: string, roleIds: string[]): void {
+    this.setMember(userId, { roles: [...roleIds] });
   }
 
   /** An admin changes what a role may do, in the app (the server's ID is @everyone). */
@@ -655,7 +668,10 @@ export class FluxerServer {
     const path = url.pathname.slice('/api/v1'.length);
     const method = req.method ?? 'GET';
     const header = req.headers['x-audit-log-reason'];
-    const call: Call = { auth: req.headers.authorization ?? '', method, path, query: Object.fromEntries(url.searchParams), body: null, files: [], reason: typeof header === 'string' ? decodeURIComponent(header) : null, params: [] };
+    const call: Call = {
+      auth: req.headers.authorization ?? '', method, path, query: Object.fromEntries(url.searchParams), search: url.searchParams, body: null, files: [],
+      reason: typeof header === 'string' ? decodeURIComponent(header) : null, params: [],
+    };
     let status = 200;
     let answer: unknown;
     let headers: Record<string, string> = {};
@@ -1058,13 +1074,17 @@ export class FluxerServer {
       id: u.id, username: u.username, discriminator: Number(u.discriminator), global_name: u.global_name, bot: u.bot === true, system: false, flags: String(u.flags), premium_flags: 0,
       avatar: u.avatar, banner: null, bio: null, pronouns: null, accent_color: null, email: u.bot ? null : `${u.username}@mail.example`, email_verified: !u.bot, email_bounced: false,
       email_bounce: null, date_of_birth: u.bot ? null : '2000-02-29', locale: 'en-US', premium_type: null, premium_since: null, premium_until: null, temp_banned_until: null,
-      pending_deletion_at: null, acls: [], traits: [], badge_ids: [], has_totp: false, has_password: !u.bot, claimed: true, account_tier: 'verified', authenticator_types: [],
+      pending_deletion_at: null, acls: [], traits: a.traits.get(u.id) ?? [], badge_ids: [], has_totp: false, has_password: !u.bot, claimed: true, account_tier: 'verified', authenticator_types: [],
       last_active_at: iso(), last_active_ip: '203.0.113.9', last_active_ip_reverse: null, last_active_location: 'Berlin, DE',
     });
     admin('GET', '/admin/users', 'user:lookup', (c) => {
       const limit = Math.min(200, Math.max(1, Number(c.query.limit ?? 50)));
       let found: User[];
-      if (c.query.resolve) {
+      const ids = c.search.getAll('user_id');
+      if (ids.length > 100) throw badForm('user_id', 'TOO_BIG', 'At most 100 users');
+      if (ids.length) {
+        found = ids.map((wanted) => this.users.get(wanted)).filter((u): u is User => u !== undefined);
+      } else if (c.query.resolve) {
         const wanted = c.query.resolve;
         const tag = /^(.+)#(\d{1,4})$/.exec(wanted);
         const one = [...this.users.values()].find((u) => u.id === wanted || (tag && u.username === tag[1] && Number(u.discriminator) === Number(tag[2])));
@@ -1075,6 +1095,19 @@ export class FluxerServer {
         found = [...this.users.values()].filter((u) => u.username.toLowerCase().includes(q) || (u.global_name ?? '').toLowerCase().includes(q));
       }
       return { users: found.slice(0, limit).map(adminUser), total: found.length };
+    });
+    // As in Fluxer: the list replaces the person's traits, made lowercase; the traits Fluxer manages itself can't be set or taken away.
+    const managed = (t: string) => ['sso', 'passkey', 'registration_pending_approval', 'registration_rejected', 'dob_deferred', 'dob_skipped', 'below_minimum_age'].includes(t) || /^sso(_provider|_identity)?:/.test(t);
+    admin('PUT', '/admin/users/:user_id/traits', 'user:update:traits', (c) => {
+      const user = this.users.get(c.params[0]!);
+      if (!user) throw new Refused(404, 'UNKNOWN_USER');
+      const sent = (c.body as Json | null)?.traits;
+      if (!Array.isArray(sent) || sent.length > 100 || !sent.every((t) => typeof t === 'string' && t.length >= 1 && t.length <= 128)) throw badForm('traits', 'INVALID_FORMAT', 'Expected up to 100 traits');
+      const kept = (a.traits.get(user.id) ?? []).filter(managed);
+      const next = [...new Set([...sent.map((t: string) => t.toLowerCase()).filter((t: string) => !managed(t)), ...kept])];
+      if (next.length) a.traits.set(user.id, next);
+      else a.traits.delete(user.id);
+      return { user: adminUser(user) };
     });
 
     admin('GET', '/admin/reports', 'report:view', (c) => {
