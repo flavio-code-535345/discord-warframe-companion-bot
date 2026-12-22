@@ -6,6 +6,7 @@ import { UserError } from '../errors.js';
 import { levelOf } from '../leveling/xp.js';
 import { onFluxer } from '../platform.js';
 import { MissingAdminPermission, adminRequest, adminUsers } from './admin.js';
+import { loadMembers } from './members.js';
 
 /**
  * The clan's badges on people's profiles, on a Fluxer of your own (its custom badges; a Discord server has none to give). Their pictures
@@ -193,7 +194,7 @@ export async function syncLevelBadges(ctx: AppContext, guild: Guild): Promise<{ 
   const there = new Set((await badgesThere(ctx, ours.map((o) => o.id))).map((b) => b.id));
   if (!there.size) return [];
   // The whole member list, not only who Ordis has seen. Who left keeps the badge: it says what they reached.
-  const members = await guild.members.fetch();
+  const members = await loadMembers(guild);
   const changed: { userId: string; badge: string | null }[] = [];
   let failed: unknown;
   for (const user of await adminUsers(ctx.config.FLUXER_ADMIN_KEY, [...members.filter((m) => !m.user.bot).keys()])) {
@@ -263,7 +264,7 @@ export async function setUpBadges(ctx: AppContext, update = false): Promise<{ cr
 /** Every badge for people on the instance with the members who wear it, and the ones of the clan's set that are missing. */
 export async function badgeOverview(ctx: AppContext, guild: Guild): Promise<{ badges: (Badge & { ours: ClanBadge | null; wornBy: string[] })[]; missing: string[] }> {
   const there = await badgesThere(ctx);
-  const members = await guild.members.fetch();
+  const members = await loadMembers(guild);
   const people = await adminUsers(ctx.config.FLUXER_ADMIN_KEY, [...members.filter((m) => !m.user.bot).keys()]);
   const ids = savedIds(ctx);
   const set = clanBadges(ctx.config.CLAN_NAME);

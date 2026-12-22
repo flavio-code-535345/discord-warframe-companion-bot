@@ -152,7 +152,11 @@ describe('badges on Fluxer', () => {
     await job();
     assert.deepEqual(worn(tom), ['Soap', 'Level 1 · Initiate'], 'the highest one that is left');
 
-    assert.deepEqual((await set_up()).created, ['Level 5 · Scout']);
+    server.troubles.push({ method: 'GET', path: /^\/admin\/users$/, status: 500, code: 'INTERNAL_SERVER_ERROR', times: 1 });
+    const again = await set_up();
+    assert.deepEqual(again.created, ['Level 5 · Scout']);
+    assert.match(again.levelBadges, /^Not finished, Ordis tries again within the hour: Fluxer refused this \(HTTP 500/);
+    await job();
     assert.deepEqual([worn(mia), worn(tom)], [['Soap', 'Level 1 · Initiate'], ['Soap', 'Level 5 · Scout']]);
   });
 

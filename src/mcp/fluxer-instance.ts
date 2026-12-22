@@ -478,13 +478,14 @@ export function registerFluxerInstanceTools(server: McpServer, ctx: AppContext):
     tool(async ({ update }) => {
       const guild = community();
       const done = await setUpBadges(ctx, update === true);
-      const given = levelingOn(ctx) ? await syncLevelBadges(ctx, guild) : null;
-      return {
-        created: done.created,
-        alreadyThere: done.found,
-        ...(update ? { updated: done.updated } : {}),
-        levelBadges: given ? given.map(({ userId, badge }) => ({ userId, name: nameOf(userId), ...(badge ? { given: badge } : { takenAway: true }) })) : 'Leveling is off, so nobody was given one.',
-      };
+      // The badges are made by now, so a failure here is told beside them instead of replacing them.
+      const levelBadges = !levelingOn(ctx)
+        ? 'Leveling is off, so nobody was given one.'
+        : await syncLevelBadges(ctx, guild).then(
+            (given) => given.map(({ userId, badge }) => ({ userId, name: nameOf(userId), ...(badge ? { given: badge } : { takenAway: true }) })),
+            (err: Error) => `Not finished, Ordis tries again within the hour: ${err.message}`,
+          );
+      return { created: done.created, alreadyThere: done.found, ...(update ? { updated: done.updated } : {}), levelBadges };
     }),
   );
 

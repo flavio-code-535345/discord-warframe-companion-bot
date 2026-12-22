@@ -1,6 +1,7 @@
 import { type Guild, PermissionFlagsBits } from 'discord.js';
 import type { AppContext } from '../context.js';
 import { MissingAdminPermission, adminRequest, adminUsers } from './admin.js';
+import { loadMembers } from './members.js';
 
 /**
  * The trait Ordis keeps on the community's administrators (the members whose roles give Administrator, the owner and Ordis himself),
@@ -49,7 +50,7 @@ export async function syncAdminTrait(ctx: AppContext, guild: Guild): Promise<Adm
   const limits = await adminRequest<Json | null>(key, { method: 'GET', route: '/admin/limit-config', needs: 'instance:limit_config:view' });
   if (!ruleUsesAdminTrait(limits?.limit_config)) return { rule: false, admins: [], added: [], removed: [] };
 
-  const members = await guild.members.fetch();
+  const members = await loadMembers(guild);
   const admins = [...members.filter((m) => m.permissions.has(PermissionFlagsBits.Administrator)).keys()];
   const wanted = new Set(admins);
   const added: string[] = [];

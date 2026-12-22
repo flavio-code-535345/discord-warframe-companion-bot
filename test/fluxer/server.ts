@@ -346,6 +346,8 @@ export class FluxerServer {
   private readonly sent: Json[] = [];
   /** Whether the request that is being answered declared the permission to see who is in a channel. */
   private declared = false;
+  /** When the bot last asked the gateway for the whole member list. */
+  private listedAt = 0;
   private readonly routes: { method: string; path: RegExp; open: boolean; run: (c: Call) => unknown }[] = [];
 
   constructor(options: ServerOptions = {}) {
@@ -631,6 +633,12 @@ export class FluxerServer {
       if (op === 3) {
         if (!['online', 'idle', 'dnd', 'invisible', 'offline'].includes(d?.status)) return socket.close(4002, 'Invalid presence payload');
         return void this.presences.push(d);
+      }
+      if (op === 8 && !d.query && !d.limit && !d.user_ids?.length) {
+        // The whole list: for a bot only once in 30 seconds.
+        const wait = this.listedAt + 30_000 - Date.now();
+        if (wait > 0) return this.dispatch('RATE_LIMITED', { opcode: 8, retry_after: wait / 1000, meta: { guild_id: this.guildId, ...(d.nonce ? { nonce: d.nonce } : {}) } });
+        this.listedAt = Date.now();
       }
       if (op === 8) return this.dispatch('GUILD_MEMBERS_CHUNK', { guild_id: this.guildId, members: [...this.members.values()], chunk_index: 0, chunk_count: 1, ...(d.nonce ? { nonce: d.nonce } : {}) });
       socket.close(4001, 'Unknown opcode');

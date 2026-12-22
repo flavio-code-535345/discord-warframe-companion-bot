@@ -1,5 +1,6 @@
-import { AuditLogEvent, type Client, Events, type Guild } from 'discord.js';
+import { AuditLogEvent, type Client, Events } from 'discord.js';
 import { auditEntry } from './audit.js';
+import { loadMembers } from './members.js';
 import type { Json } from './render.js';
 import { withColours } from './rest.js';
 
@@ -93,21 +94,6 @@ export class VoiceConnections {
     this.byMember.delete(key);
     return state;
   }
-}
-
-/** Reads the whole member list, as Discord sends it on its own: Fluxer only sends Ordis and the people in voice. */
-export async function loadMembers(guild: Guild): Promise<number> {
-  const before = new Set(guild.members.cache.keys());
-  const found = new Set<string>();
-  for (let after: string | undefined; ; ) {
-    const page = await guild.members.list({ limit: 1000, ...(after ? { after } : {}) });
-    for (const id of page.keys()) found.add(id);
-    after = page.lastKey();
-    if (page.size < 1000 || !after) break;
-  }
-  // Who left while Ordis was away is still remembered from before.
-  guild.members.cache.sweep((m) => before.has(m.id) && !found.has(m.id));
-  return found.size;
 }
 
 export function connectGateway(client: Client, guildId: string, hooks: GatewayHooks): void {
