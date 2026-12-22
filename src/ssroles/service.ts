@@ -534,7 +534,7 @@ export async function setupSsRoles(ctx: AppContext, channelId: string, reference
     title: '🖼️ Get your roles from a screenshot',
     imageUrl: exampleUrl,
     content: [
-      `**① Profile card** (first picture): open the in-game **Profile** and post a screenshot. It must show your **Mastery Rank** and your **Clan** panel, which has to be **${ctx.config.CLAN_NAME}** with our emblem. You get your Mastery Rank role, the clan role and accolades such as Ten Year Supporter, and your server nickname becomes your in-game name.`,
+      `**① Profile card** (first picture): open the in-game **Profile** and post a screenshot. It must show your **Mastery Rank** and your **Clan** panel, which has to be **${ctx.config.CLAN_NAME}** with our emblem. You get your Mastery Rank role and the clan role, and your server nickname becomes your in-game name.`,
       '**② Clan rank** (second picture): to get **Rat Squire** or **Rat Knight**, also post a screenshot of your row in the in-game clan member list. Attach both pictures to the same message and Ordis handles them together; the name on the row has to be the one on your profile. Rat Knight needs MR 16+. Higher ranks are handed out by leadership.',
       'This channel is for clan members only and edited screenshots are rejected. Ordis replies to your screenshot with the result, and a minute later both are deleted; nothing is ever saved. Post a new one after you rank up and your roles are updated.',
     ].join('\n\n'),
